@@ -28,15 +28,25 @@
     noChangesClassHints: ['h-[26px]', 'shrink-0'],
 
     phrases: [
-      { label: 'Next Step', text: 'Continue, with the next unfinished step.' },
-      { label: 'Next Phase', text: 'Continue and begin with the next phase.' },
+      { 
+        label: 'Next Step', 
+        text: 'Continue, with the next unfinished step.',
+        prompt: '',
+      },
+      { 
+        label: 'Next Phase', 
+        text: 'Continue and begin with the next phase.',
+        prompt: '',
+      },
       {
         label: 'What is the Next Step?',
         text: 'Read the design specification, roadmap, and the repository commits to determine the next logical step, that is not complete or has a issue/bug that makes it not function as intended, and needs fixed asap.',
+        prompt: '',
       },
       {
         label: 'Optimize Feature',
         text: 'Check to see if the feature/code you are currently working on could be optimized, or improved',
+        prompt: '',
       },
     ],
   };
@@ -444,8 +454,11 @@
 
       const desc = row.querySelector('p.body-sm') || row.querySelector('.flex-col > p:nth-child(2)');
       if (desc) {
-        if (subtitle) desc.textContent = subtitle;
-        else desc.remove();
+        if (subtitle) {
+          desc.textContent = subtitle;
+          desc.style.fontSize = '11px';        // ← add these
+          desc.style.lineHeight = '1.35';
+        } else desc.remove();
       }
 
       const iconSlot = row.querySelector('svg');
@@ -457,7 +470,7 @@
         e.stopPropagation();
         if (isStreaming()) return;
         hidePopover();
-        sendMessage(phrase.text ?? phrase.label);
+        sendMessage(phrase.prompt?.trim() || phrase.text?.trim() || phrase.label?.trim());
       });
 
       group.appendChild(row);
