@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Arena · Quick Chat
 // @namespace    https://arena.ai/
-// @version      1.5.0
-// @description  Replaces the disabled "Model" button with a Quick Chat button (Chat icon) that sends predefined messages, with per-phrase icons. Disabled while the agent is responding.
+// @version      1.7.0
+// @description  Replaces the disabled "Model" button with a Quick Chat button that sends predefined messages. Closes the source Mode dropdown on open (and vice versa). Hides "No Changes" / diff badges. Disabled while the agent is responding.
 // @match        https://arena.ai/agent/*
 // @run-at       document-idle
 // @grant        none
@@ -23,17 +23,13 @@
     label: 'Quick Chat',
     streamingHint: 'Waiting for the agent to finish…',
 
-    // label = row title; text = message sent (also shown as subtitle preview)
-    // optional: icon = key from ICONS (unknown/missing → empty slot)
+    diffButton: 'button[aria-label^="Open diff with"]',
+    noChangesText: 'No Changes',
+    noChangesClassHints: ['h-[26px]', 'shrink-0'],
+
     phrases: [
-      {
-        label: 'Next Step',
-        text: 'Continue, with the next unfinished step.',
-      },
-      {
-        label: 'Next Phase',
-        text: 'Continue and begin with the next phase.',
-      },
+      { label: 'Next Step', text: 'Continue, with the next unfinished step.' },
+      { label: 'Next Phase', text: 'Continue and begin with the next phase.' },
       {
         label: 'What is the Next Step?',
         text: 'Read the design specification, roadmap, and the repository commits to determine the next logical step, that is not complete or has a issue/bug that makes it not function as intended, and needs fixed asap.',
@@ -47,13 +43,10 @@
 
   /* ─────────────────────────── ICONS ──────────────────────────── */
   const ICONS = {
-    /* ───── brand ───── */
     github: `
       <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/>
       <path d="M9 18c-4.51 2-5-2-7-2"/>
     `,
-
-    /* ───── branches ───── */
     'git-branch': `
       <line x1="6" x2="6" y1="3" y2="15"/>
       <circle cx="18" cy="6" r="3"/>
@@ -93,8 +86,6 @@
       <path d="M8 18h4a2 2 0 0 0 2-2V9"/>
       <path d="M8 21l-3-3 3-3"/>
     `,
-
-    /* ───── pull requests ───── */
     'git-pull-request': `
       <circle cx="18" cy="18" r="3"/>
       <circle cx="6" cy="6" r="3"/>
@@ -130,8 +121,6 @@
       <path d="M18 11v-1"/>
       <path d="M6 9v12"/>
     `,
-
-    /* ───── commits / history ───── */
     'git-commit': `
       <circle cx="12" cy="12" r="3"/>
       <line x1="3" x2="9" y1="12" y2="12"/>
@@ -150,8 +139,6 @@
       <circle cx="19" cy="6" r="3"/>
       <path d="M16 15.7A9 9 0 0 0 19 9"/>
     `,
-
-    /* ───── compare / diff ───── */
     'git-compare': `
       <circle cx="18" cy="18" r="3"/>
       <circle cx="6" cy="6" r="3"/>
@@ -166,8 +153,6 @@
       <path d="M12 18H7a2 2 0 0 1-2-2V9"/>
       <path d="m9 15 3 3-3 3"/>
     `,
-
-    /* ───── repo / folder ───── */
     'folder-git': `
       <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>
       <circle cx="12" cy="13" r="2"/>
@@ -180,8 +165,6 @@
       <path d="M18 19c-2.8 0-5-2.2-5-5v8"/>
       <circle cx="20" cy="19" r="2"/>
     `,
-
-    /* ───── dev / tooling ───── */
     workflow: `
       <rect width="8" height="8" x="3" y="3" rx="2"/>
       <path d="M7 11v4a2 2 0 0 0 2 2h4"/>
@@ -201,8 +184,6 @@
       <polyline points="4 17 10 11 4 5"/>
       <line x1="12" x2="20" y1="19" y2="19"/>
     `,
-
-    /* ───── misc ───── */
     sparkles: `
       <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>
     `,
@@ -240,6 +221,29 @@
   let popover = null;
   let chatIconSVG = null;
 
+  let sourceObserver = null;
+  let watchedSource = null;
+  let openingQuickChat = false;   // guards the synthetic Escape during open
+
+  /* ─────────────── hide "no changes" / diff badges ────────────── */
+  function hideOccluders() {
+    document.querySelectorAll('span').forEach((el) => {
+      if (el.childElementCount !== 0) return;
+      if (el.textContent.trim() !== CONFIG.noChangesText) return;
+      if (!CONFIG.noChangesClassHints.every((c) => el.classList.contains(c))) return;
+      if (!el.classList.contains(HIDDEN_CLASS)) {
+        el.classList.add(HIDDEN_CLASS);
+        log('hid "No Changes" badge');
+      }
+    });
+    document.querySelectorAll(CONFIG.diffButton).forEach((el) => {
+      if (!el.classList.contains(HIDDEN_CLASS)) {
+        el.classList.add(HIDDEN_CLASS);
+        log('hid diff button:', el.getAttribute('aria-label'));
+      }
+    });
+  }
+
   /* ─────────────────────── streaming detection ────────────────── */
   function isStreaming() {
     return !!document.querySelector(CONFIG.stopButton);
@@ -248,7 +252,6 @@
   function applyStreamingState() {
     if (!quickBtn || !quickBtn.isConnected) return;
     const streaming = isStreaming();
-
     if (streaming) {
       quickBtn.setAttribute('aria-disabled', 'true');
       quickBtn.setAttribute('data-streaming', '1');
@@ -261,6 +264,49 @@
       quickBtn.classList.remove(...DISABLED_CLASSES);
       quickBtn.removeAttribute('title');
     }
+  }
+
+  /* ─────────────────── mutual exclusion ───────────────────────── *
+   * If the source Mode dropdown is open, close it (via Escape so   *
+   * Radix's own close lifecycle runs) before we show Quick Chat.   *
+   * ─────────────────────────────────────────────────────────────── */
+  function closeSourceIfOpen() {
+    const src = document.querySelector(CONFIG.sourceButton);
+    if (!src) return;
+    if (src.getAttribute('aria-expanded') !== 'true' &&
+        src.getAttribute('data-state') !== 'open') return;
+
+    openingQuickChat = true;
+    document.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Escape', code: 'Escape', keyCode: 27, which: 27,
+      bubbles: true, cancelable: true,
+    }));
+    openingQuickChat = false;
+    log('closed source dropdown');
+  }
+
+  // Watch the source button so we also close Quick Chat if the user
+  // opens the source via keyboard or the app does so programmatically.
+  function watchSource() {
+    const src = document.querySelector(CONFIG.sourceButton);
+    if (!src) return;
+    if (src === watchedSource && sourceObserver) return;
+
+    if (sourceObserver) sourceObserver.disconnect();
+    watchedSource = src;
+    sourceObserver = new MutationObserver(() => {
+      const open =
+        src.getAttribute('aria-expanded') === 'true' ||
+        src.getAttribute('data-state') === 'open';
+      if (open && popover && popover.style.display !== 'none') {
+        hidePopover();
+        log('closed quickchat (source opened)');
+      }
+    });
+    sourceObserver.observe(src, {
+      attributes: true,
+      attributeFilter: ['aria-expanded', 'data-state'],
+    });
   }
 
   /* ─────────────────── icon factory helpers ───────────────────── */
@@ -379,10 +425,7 @@
 
     if (!chatIconSVG) {
       const iconEl = templateItem.querySelector('svg');
-      if (iconEl) {
-        chatIconSVG = iconEl.cloneNode(true);
-        log('captured chat icon');
-      }
+      if (iconEl) { chatIconSVG = iconEl.cloneNode(true); log('captured chat icon'); }
     }
 
     const group = viewport.querySelector('[role="group"]') || viewport;
@@ -394,7 +437,6 @@
       row.setAttribute('aria-selected', 'false');
       row.setAttribute('data-state', 'unchecked');
 
-      // subtitle: prefer explicit desc, else text preview
       const subtitle = phrase.desc ?? phrase.text ?? '';
 
       const title = row.querySelector('p.body-base') || row.querySelector('.flex-col > p:first-child');
@@ -406,7 +448,6 @@
         else desc.remove();
       }
 
-      // icon slot
       const iconSlot = row.querySelector('svg');
       if (iconSlot) iconSlot.replaceWith(makeIcon(phrase.icon));
       else if (phrase.icon) row.querySelector('.flex')?.appendChild(makeIcon(phrase.icon));
@@ -461,23 +502,18 @@
     if (!popover || !quickBtn) return;
     if (popover.style.display === 'none') return;
 
-    // measure — forces layout so we get the real popover size
     const btn = quickBtn.getBoundingClientRect();
     const pr  = popover.getBoundingClientRect();
 
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const margin = 8;   // keep 8px away from edges
-    const gap    = 6;   // gap between button and popover
+    const margin = 8;
+    const gap = 6;
 
-    // ── horizontal ──────────────────────────────────────────
-    // Prefer left-aligned with the button, then clamp within the viewport.
     let left = btn.left;
     if (left + pr.width > vw - margin) left = vw - pr.width - margin;
     if (left < margin) left = margin;
 
-    // ── vertical ────────────────────────────────────────────
-    // Prefer below; flip above if it doesn't fit; last resort, clamp to bottom.
     let top = btn.bottom + gap;
     if (top + pr.height > vh - margin) {
       const above = btn.top - pr.height - gap;
@@ -485,20 +521,21 @@
       else top = Math.max(margin, vh - pr.height - margin);
     }
 
-    popover.style.position = 'fixed';   // belt & suspenders
+    popover.style.position = 'fixed';
     popover.style.top  = `${top}px`;
     popover.style.left = `${left}px`;
   }
 
   function showPopover() {
     if (!popover || isStreaming()) return;
+    closeSourceIfOpen();               // ← exclusivity: close source first
     popover.style.display = '';
-    positionPopover();     // ← measure + place while already visible
+    positionPopover();
     popover.querySelector('[role="listbox"]')?.setAttribute('data-state', 'open');
     quickBtn?.setAttribute('aria-expanded', 'true');
     quickBtn?.setAttribute('data-state', 'open');
   }
-  
+
   function hidePopover() {
     if (!popover) return;
     popover.style.display = 'none';
@@ -523,6 +560,8 @@
   }
 
   function mount() {
+    hideOccluders();
+
     const source = document.querySelector(CONFIG.sourceButton);
     const disabled = findDisabledButton();
     if (!source || !disabled) return;
@@ -543,6 +582,7 @@
     }
 
     refreshButtonIcon();
+    watchSource();
 
     if (popover && !popover.isConnected) popover = null;
 
@@ -571,7 +611,9 @@
     if (!popover || popover.style.display === 'none') return;
     if (!popover.contains(e.target) && !quickBtn?.contains(e.target)) hidePopover();
   });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hidePopover(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !openingQuickChat) hidePopover();
+  });
   window.addEventListener('scroll', positionPopover, true);
   window.addEventListener('resize', positionPopover);
 
