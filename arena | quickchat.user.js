@@ -458,19 +458,47 @@
 
   /* ────────────────────────── popover ─────────────────────────── */
   function positionPopover() {
-    if (!popover || !quickBtn || popover.style.display === 'none') return;
-    const r = quickBtn.getBoundingClientRect();
-    popover.style.top = `${r.bottom + 6}px`;
-    popover.style.left = `${r.left}px`;
+    if (!popover || !quickBtn) return;
+    if (popover.style.display === 'none') return;
+
+    // measure — forces layout so we get the real popover size
+    const btn = quickBtn.getBoundingClientRect();
+    const pr  = popover.getBoundingClientRect();
+
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const margin = 8;   // keep 8px away from edges
+    const gap    = 6;   // gap between button and popover
+
+    // ── horizontal ──────────────────────────────────────────
+    // Prefer left-aligned with the button, then clamp within the viewport.
+    let left = btn.left;
+    if (left + pr.width > vw - margin) left = vw - pr.width - margin;
+    if (left < margin) left = margin;
+
+    // ── vertical ────────────────────────────────────────────
+    // Prefer below; flip above if it doesn't fit; last resort, clamp to bottom.
+    let top = btn.bottom + gap;
+    if (top + pr.height > vh - margin) {
+      const above = btn.top - pr.height - gap;
+      if (above >= margin) top = above;
+      else top = Math.max(margin, vh - pr.height - margin);
+    }
+
+    popover.style.position = 'fixed';   // belt & suspenders
+    popover.style.top  = `${top}px`;
+    popover.style.left = `${left}px`;
   }
+
   function showPopover() {
     if (!popover || isStreaming()) return;
     popover.style.display = '';
-    positionPopover();
+    positionPopover();     // ← measure + place while already visible
     popover.querySelector('[role="listbox"]')?.setAttribute('data-state', 'open');
     quickBtn?.setAttribute('aria-expanded', 'true');
     quickBtn?.setAttribute('data-state', 'open');
   }
+  
   function hidePopover() {
     if (!popover) return;
     popover.style.display = 'none';
