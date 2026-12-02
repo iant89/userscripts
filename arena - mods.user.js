@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Arena.ai Toolkit (Zoom Guard + Scroll + Quick Chat)
 // @namespace    https://arena.ai/
-// @version      1.4
+// @version      1.5
 // @description  Zoom reset, auto scroll-to-bottom, quick-chat button replacing Model selector, mode-aware
 // @match        https://arena.ai/*
 // @match        https://*.arena.ai/*
@@ -16,9 +16,9 @@
    *  1. Zoom guard (always active, all modes)
    * ============================================================ */
 
-  const ZOOM_THRESHOLD       = 1.01;
-  const ZOOM_DEBOUNCE_MS     = 250;
-  const RESTORE_CEILING_MS   = 400;
+  const ZOOM_THRESHOLD     = 1.01;
+  const ZOOM_DEBOUNCE_MS   = 250;
+  const RESTORE_CEILING_MS = 400;
 
   const viewportMeta = document.querySelector('meta[name="viewport"]');
   const PRISTINE_VIEWPORT = viewportMeta
@@ -76,12 +76,6 @@
     return r.width > 0 && r.height > 0;
   }
 
-  function isOccluded(el) {
-    const r = el.getBoundingClientRect();
-    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-    return !!(top && top !== el && !el.contains(top));
-  }
-
   const CODING_SESSION_SELECTOR = '[aria-label="Coding session repository and branch"]';
   function isCodingSessionActive() {
     return isVisible(document.querySelector(CODING_SESSION_SELECTOR));
@@ -123,13 +117,32 @@
     const now = Date.now();
     if (now - lastClickAt < CLICK_COOLDOWN_MS) return;
     if (now - lastUserScrollAt < SCROLL_SUPPRESSION_MS) return;
+
+    // React only mounts the wrapper when the button should be shown, so
+    // presence in the DOM is the visibility signal — no isVisible/isOccluded.
     const btn = document.querySelector(SCROLL_BTN_SELECTOR);
-    if (!isVisible(btn) || btn.disabled || isOccluded(btn)) return;
+    if (!btn || btn.disabled) return;
+
     btn.click();
     lastClickAt = Date.now();
   }
 
   setInterval(() => { if (!document.hidden) maybeClickScrollToBottom(); }, 1000);
+
+  // Fire the click the instant the button is mounted, instead of waiting up
+  // to 1s for the next poll. Still subject to the 30s suppression window.
+  new MutationObserver(mutations => {
+    for (const m of mutations) {
+      for (const node of m.addedNodes) {
+        if (node.nodeType !== 1) continue;
+        if (node.matches?.(SCROLL_BTN_SELECTOR) ||
+            node.querySelector?.(SCROLL_BTN_SELECTOR)) {
+          maybeClickScrollToBottom();
+          return;
+        }
+      }
+    }
+  }).observe(document.body, { childList: true, subtree: true });
 
   /* ============================================================
    *  4. Quick-chat button replacing Model selector (Agent mode only)
@@ -173,8 +186,8 @@
     const rect = anchorBtn.getBoundingClientRect();
 
     const menuWidth = Math.min(300, window.innerWidth - 16);
-    const left = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8));
-    const bottom = Math.max(8, window.innerHeight - rect.top + 8);
+    const left      = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8));
+    const bottom    = Math.max(8, window.innerHeight - rect.top + 8);
     const maxHeight = Math.max(120, rect.top - 16);
 
     const menu = document.createElement('div');
@@ -278,7 +291,7 @@
       const setter = Object.getOwnPropertyDescriptor(proto.prototype, 'value').set;
       setter.call(composer, text);
       composer.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, inputType: 'insertText', data: text }));
-      composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+      composer.dispatchEvent(new InputEvent('input',       { bubbles: true, inputType: 'insertText', data: text }));
     } else {
       const sel = window.getSelection();
       const range = document.createRange();
