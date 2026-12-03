@@ -385,7 +385,7 @@
       desc.style.webkitLineClamp = '2';
       desc.style.webkitBoxOrient = 'vertical';
       desc.style.overflow = 'hidden';
-      desc.textContent = item.text;
+      desc.textContent = item.description;
       textCol.appendChild(desc);
     }
 
