@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Arena · Quick Chat
 // @namespace    https://arena.ai/
-// @version      2.3.0
-// @description  Replaces the disabled "Model" button with a Quick Chat button that opens the prompt picker (and inline field form for $[Field] prompts) in place of the chat panel.
+// @version      2.4.0
+// @description  Replaces the disabled "Model" button with a Quick Chat button that opens the prompt picker, inline $[Field] form, and prompt manager in place of the chat panel.
 // @match        https://arena.ai/agent/*
 // @run-at       document-idle
 // @grant        none
@@ -14,9 +14,43 @@
 		document.addEventListener(type, e => e.preventDefault(), { passive: false });
 	});
 
+	/* ─────────────────── mobile viewport auto-zoom-out ──────────── */
+	function resetViewportZoom() {
+		if (window.visualViewport && window.visualViewport.scale <= 1) {
+			return;
+		}
+		let meta = document.querySelector('meta[name="viewport"]');
+		if (!meta) {
+			meta = document.createElement('meta');
+			meta.name = 'viewport';
+			document.head.appendChild(meta);
+		}
+		const original =
+			meta.getAttribute('content') || 'width=device-width, initial-scale=1';
+		const cleaned = original
+			.replace(/\bmaximum-scale\s*=\s*[^,]+,?/gi, '')
+			.replace(/,\s*$/, '');
+		meta.setAttribute('content', `${cleaned}, maximum-scale=1`);
+		setTimeout(() => {
+			meta.setAttribute('content', original);
+		}, 150);
+	}
+
+	document.addEventListener('focusout', () => {
+		setTimeout(() => {
+			const active = document.activeElement;
+			if (!active || active === document.body) {
+				resetViewportZoom();
+			}
+		}, 50);
+	});
+
 	const log = (...a) => console.log('[QuickChat]', ...a);
 
 	/* ─────────────────── encoded prompt helpers ─────────────────── */
+	const LARGE_PROMPT_THRESHOLD = 500;
+	const PROMPTS_STORAGE_KEY = 'arena-quickchat-prompts';
+
 	const ENCODED_PROMPTS = {
 		'ROADMAP_RECONCILIATION': 'UGVyZm9ybSBhIFJvYWRtYXAgUmVjb25jaWxpYXRpb24gQXVkaXQgb2YgdGhpcyBwcm9qZWN0LiAgWW91ciBnb2FsIGlzIHRvIGRldGVybWluZSB0aGUgcHJvamVjdOKAmXMgYWN0dWFsIGltcGxlbWVudGF0aW9uIHN0YXRlIGFuZCByZWJ1aWxkIFJPQURNQVAubWQgc28gdGhhdCBpdCBhY2N1cmF0ZWx5IHJlZmxlY3RzIHdoYXQgaGFzIGJlZW4gY29tcGxldGVkLCB3aGF0IHJlbWFpbnMsIHdoYXQgaXMgYmxvY2tlZCwgYW5kIHdoYXQgc2hvdWxkIGhhcHBlbiBuZXh0LiAgMS4gQXVkaXQgdGhlIEV4aXN0aW5nIFByb2plY3QgIFRob3JvdWdobHkgaW5zcGVjdCB0aGUgY29kZWJhc2UsIGRvY3VtZW50YXRpb24sIGNvbmZpZ3VyYXRpb24sIHRlc3RzLCBzY3JpcHRzLCBpc3N1ZXMsIFRPRE9zLCBhbmQgZXhpc3RpbmcgUk9BRE1BUC5tZC4gIERvIG5vdCBhc3N1bWUgdGhhdCBkb2N1bWVudGF0aW9uIG9yIHJvYWRtYXAgaXRlbXMgYXJlIGNvcnJlY3QuIFRyZWF0IHRoZSBjb2RlYmFzZSBhcyB0aGUgcHJpbWFyeSBzb3VyY2Ugb2YgdHJ1dGggYW5kIHZlcmlmeSBjbGFpbXMgYWdhaW5zdCB0aGUgYWN0dWFsIGltcGxlbWVudGF0aW9uLiAgMi4gSWRlbnRpZnkgR2FwcyAgRmluZCBhbmQgZG9jdW1lbnQ6ICAqIE1pc3NpbmcgcmVxdWlyZW1lbnRzICogUGFydGlhbGx5IGltcGxlbWVudGVkIHJlcXVpcmVtZW50cyAqIEltcGxlbWVudGVkIGJ1dCB1bnZlcmlmaWVkIGZ1bmN0aW9uYWxpdHkgKiBNaXNzaW5nIHRlc3RzICogTWlzc2luZyBlcnJvciBoYW5kbGluZyAqIE1pc3NpbmcgZWRnZSBjYXNlcyAqIEZhaWx1cmUgYW5kIHJlY292ZXJ5IHNjZW5hcmlvcyAqIFNlY3VyaXR5IG9yIHJlbGlhYmlsaXR5IGdhcHMgKiBBcmNoaXRlY3R1cmFsIGluY29uc2lzdGVuY2llcyAqIERlYWQgb3Igb2Jzb2xldGUgcm9hZG1hcCBpdGVtcyAqIFJlcXVpcmVtZW50cyB0aGF0IGNvbmZsaWN0IHdpdGggdGhlIGN1cnJlbnQgaW1wbGVtZW50YXRpb24gKiBVbmRvY3VtZW50ZWQgZnVuY3Rpb25hbGl0eSBhbHJlYWR5IHByZXNlbnQgaW4gdGhlIGNvZGViYXNlICAzLiBBdWRpdCBEZXBlbmRlbmNpZXMgYW5kIEJsb2NrZXJzICBJZGVudGlmeTogICogRGVwZW5kZW5jeSBib3R0bGVuZWNrcyAqIFRhc2tzIGJsb2NrZWQgYnkgdW5maW5pc2hlZCBmb3VuZGF0aW9uYWwgd29yayAqIEluY29ycmVjdCBpbXBsZW1lbnRhdGlvbiBvcmRlcmluZyAqIEV4dGVybmFsIGRlcGVuZGVuY2llcyB0aGF0IGNyZWF0ZSByaXNrICogQXJjaGl0ZWN0dXJhbCBwcmVyZXF1aXNpdGVzICogVGFza3MgdGhhdCBzaG91bGQgYmUgY29tcGxldGVkIGJlZm9yZSBvdGhlciByb2FkbWFwIGl0ZW1zICBEZXRlcm1pbmUgdGhlIHByb2plY3TigJlzIGNyaXRpY2FsIHBhdGggd2hlcmUgcG9zc2libGUuICA0LiBBdWRpdCBTY29wZSAgTG9vayBmb3Igc2NvcGUgY3JlZXAgYW5kIGRpc3Rpbmd1aXNoIGJldHdlZW46ICAqIENvcmUgcmVxdWlyZW1lbnRzICogUmVxdWlyZWQgc3VwcG9ydGluZyB3b3JrICogSW1wb3J0YW50IGltcHJvdmVtZW50cyAqIE5pY2UtdG8taGF2ZSBmZWF0dXJlcyAqIEV4cGVyaW1lbnRhbCBpZGVhcyAqIFdvcmsgdGhhdCBzaG91bGQgZXhwbGljaXRseSByZW1haW4gb3V0IG9mIHNjb3BlICBEbyBub3QgYmxpbmRseSBhZGQgZXZlcnkgZGlzY292ZXJlZCBpZGVhIHRvIHRoZSByb2FkbWFwLiAgNS4gVmVyaWZ5IENvbXBsZXRpb24gIEZvciBlYWNoIGV4aXN0aW5nIHJvYWRtYXAgaXRlbSwgZGV0ZXJtaW5lIGl0cyBhY3R1YWwgc3RhdHVzLiAgVXNlIHN0YXR1c2VzIHN1Y2ggYXM6ICAqIFBMQU5ORUQgKiBJTl9QUk9HUkVTUyAqIFBBUlRJQUwgKiBJTVBMRU1FTlRFRCAqIFRFU1RFRCAqIFZFUklGSUVEICogQkxPQ0tFRCAqIE9CU09MRVRFICBEbyBub3QgbWFyayBmdW5jdGlvbmFsaXR5IGFzIGNvbXBsZXRlIG1lcmVseSBiZWNhdXNlIHJlbGF0ZWQgY29kZSBleGlzdHMuIExvb2sgZm9yIGV2aWRlbmNlIHRoYXQgdGhlIGJlaGF2aW9yIGFjdHVhbGx5IHdvcmtzLiAgNi4gUmVjb25jaWxlIHRoZSBSb2FkbWFwICBBZnRlciBjb21wbGV0aW5nIHRoZSBhdWRpdCwgcmVidWlsZCBST0FETUFQLm1kIGZyb20gdGhlIHByb2plY3TigJlzIGFjdHVhbCBzdGF0ZS4gIFRoZSBuZXcgcm9hZG1hcCBzaG91bGQ6ICAqIFJlbW92ZSBvYnNvbGV0ZSB3b3JrICogQ29ycmVjdCBpbmFjY3VyYXRlIGFzc3VtcHRpb25zICogQWRkIGdlbnVpbmVseSBtaXNzaW5nIHJlcXVpcmVtZW50cyAqIEluY2x1ZGUgaW1wb3J0YW50IGVkZ2UtY2FzZSBhbmQgdmVyaWZpY2F0aW9uIHdvcmsgKiBSZXNvbHZlIGRlcGVuZGVuY3kgb3JkZXJpbmcgKiBTZXBhcmF0ZSBmb3VuZGF0aW9uYWwgd29yayBmcm9tIGZlYXR1cmUgd29yayAqIFByaW9yaXRpemUgY3JpdGljYWwgYmxvY2tlcnMgKiBQcmV2ZW50IHVubmVjZXNzYXJ5IHNjb3BlIGV4cGFuc2lvbiAqIENsZWFybHkgZGVmaW5lIHdoYXQg4oCcZG9uZeKAnSBtZWFucyBmb3IgbWFqb3IgbWlsZXN0b25lcyAgT3JnYW5pemUgdGhlIHJvYWRtYXAgaW50byBsb2dpY2FsIHBoYXNlcyBiYXNlZCBvbiBkZXBlbmRlbmNpZXMgYW5kIGltcGxlbWVudGF0aW9uIHByaW9yaXR5IHJhdGhlciB0aGFuIHNpbXBseSBwcmVzZXJ2aW5nIHRoZSBleGlzdGluZyBvcmRlci4gIDcuIERvIE5vdCBIaWRlIFByb2JsZW1zICBJZiB0aGUgcHJvamVjdCBoYXMgYXJjaGl0ZWN0dXJhbCBwcm9ibGVtcywgaW5jb21wbGV0ZSBmZWF0dXJlcywgY29udHJhZGljdG9yeSByZXF1aXJlbWVudHMsIG9yIHNpZ25pZmljYW50IHRlY2huaWNhbCBkZWJ0LCBleHBsaWNpdGx5IHN1cmZhY2UgdGhlbS4gIERvIG5vdCBtb2RpZnkgdGhlIHJvYWRtYXAgc2ltcGx5IHRvIG1ha2UgdGhlIHByb2plY3QgYXBwZWFyIG1vcmUgY29tcGxldGUuICBUaGUgb2JqZWN0aXZlIGlzIGFjY3VyYWN5LCBub3Qgb3B0aW1pc20uICA4LiBGaW5hbCBEZWxpdmVyYWJsZXMgIFByb3ZpZGU6ICAxLiBBIGNvbmNpc2UgUm9hZG1hcCBSZWNvbmNpbGlhdGlvbiBBdWRpdCBzdW1tYXJpemluZyB0aGUgcHJvamVjdOKAmXMgY3VycmVudCBzdGF0ZS4gMi4gQSBsaXN0IG9mIHNpZ25pZmljYW50IGZpbmRpbmdzIGdyb3VwZWQgYnk6ICAgICAqIE1pc3NpbmcgUmVxdWlyZW1lbnRzICAgICAqIEluY29tcGxldGUgV29yayAgICAgKiBVbnZlcmlmaWVkIFdvcmsgICAgICogRWRnZSBDYXNlcyAgICAgKiBEZXBlbmRlbmN5IEJvdHRsZW5lY2tzICAgICAqIFNjb3BlIENyZWVwICAgICAqIFRlY2huaWNhbCBEZWJ0IC8gUmlza3MgMy4gQSBzdW1tYXJ5IG9mIHdoYXQgY2hhbmdlZCBmcm9tIHRoZSBwcmV2aW91cyByb2FkbWFwLiA0LiBBIGNvbXBsZXRlbHkgcmVidWlsdCBST0FETUFQLm1kLiAgVGhlIHJlYnVpbHQgcm9hZG1hcCBtdXN0IGJlIGdyb3VuZGVkIGluIGV2aWRlbmNlIGZyb20gdGhlIGFjdHVhbCBjb2RlYmFzZSBhbmQgc2hvdWxkIHJlcHJlc2VudCB0aGUgbW9zdCByZWFsaXN0aWMgcGF0aCBmcm9tIHRoZSBwcm9qZWN04oCZcyBjdXJyZW50IHN0YXRlIHRvIGEgcHJvZHVjdGlvbi1yZWFkeSBpbXBsZW1lbnRhdGlvbi4=',
 	};
@@ -316,10 +350,76 @@
 		stickyCategories: true,
 	};
 
+	/* ─────────────── prompt persistence (localStorage) ──────────── */
+	function cloneDefaultPrompts() {
+		return CONFIG.phrases.map((item) => ({
+			category: item.category || '',
+			icon: item.icon || '',
+			label: item.label || '',
+			description: item.description || '',
+			prompt: item.prompt || '',
+		}));
+	}
+
+	function serializePromptEntry(item) {
+		const text = typeof item.prompt === 'string' ? item.prompt : '';
+		const base = {
+			category: item.category || '',
+			icon: item.icon || '',
+			label: item.label || '',
+			description: item.description || '',
+		};
+		if (text.length >= LARGE_PROMPT_THRESHOLD) {
+			return { ...base, encodedPrompt: encodePrompt(text) };
+		}
+		return { ...base, prompt: text };
+	}
+
+	function hydratePromptEntry(raw) {
+		if (!raw || typeof raw !== 'object') return null;
+		const hasEncoded =
+			typeof raw.encodedPrompt === 'string' && raw.encodedPrompt.trim().length > 0;
+		const prompt = hasEncoded
+			? decodePrompt(raw.encodedPrompt)
+			: (typeof raw.prompt === 'string' ? raw.prompt : '');
+		return {
+			category: typeof raw.category === 'string' ? raw.category : '',
+			icon: typeof raw.icon === 'string' ? raw.icon : '',
+			label: typeof raw.label === 'string' ? raw.label : '',
+			description: typeof raw.description === 'string' ? raw.description : '',
+			prompt,
+		};
+	}
+
+	function loadPrompts() {
+		try {
+			const raw = localStorage.getItem(PROMPTS_STORAGE_KEY);
+			if (!raw) return cloneDefaultPrompts();
+			const parsed = JSON.parse(raw);
+			if (!Array.isArray(parsed)) return cloneDefaultPrompts();
+			const hydrated = parsed.map(hydratePromptEntry).filter(Boolean);
+			return hydrated.length > 0 || parsed.length === 0
+				? hydrated
+				: cloneDefaultPrompts();
+		} catch (err) {
+			log('failed to load stored prompts, falling back to defaults:', err);
+			return cloneDefaultPrompts();
+		}
+	}
+
+	function savePrompts(list) {
+		try {
+			const serialized = list.map(serializePromptEntry);
+			localStorage.setItem(PROMPTS_STORAGE_KEY, JSON.stringify(serialized));
+		} catch (err) {
+			log('failed to save prompts to localStorage:', err);
+		}
+	}
+
 	/* ─────────────────────── PROMPTS ────────────────────────────── *
-	 * The picker references `PROMPTS` directly. Alias to config.
+	 * Loads stored prompts from localStorage on startup if present.
 	 * ────────────────────────────────────────────────────────────── */
-	const PROMPTS = CONFIG.phrases;
+	let PROMPTS = loadPrompts();
 
 	/* ─────────────────────────── ICONS ──────────────────────────── */
 	// download icons from https://lucide.dev/icons/
@@ -553,16 +653,18 @@
 		return tpl.content.firstElementChild;
 	}
 
+	const HEADER_ICON_BTN_CLASS =
+		'inline-flex items-center justify-center gap-2 whitespace-nowrap ' +
+		'rounded-[4px] text-sm font-normal text-text-muted hover:bg-surface-tertiary ' +
+		'hover:text-text-primary size-5 transition-colors ' +
+		'focus-visible:outline-none focus-visible:ring-2 ' +
+		'focus-visible:ring-interactive-active';
+
 	function makeCloseButton(ariaLabel) {
 		const closeBtn = document.createElement('button');
 		closeBtn.type = 'button';
 		closeBtn.setAttribute('aria-label', ariaLabel);
-		closeBtn.className =
-			'inline-flex items-center justify-center gap-2 whitespace-nowrap ' +
-			'rounded-[4px] text-sm font-normal hover:bg-surface-tertiary ' +
-			'hover:text-text-primary size-5 transition-colors ' +
-			'focus-visible:outline-none focus-visible:ring-2 ' +
-			'focus-visible:ring-interactive-active';
+		closeBtn.className = HEADER_ICON_BTN_CLASS;
 		closeBtn.innerHTML = `
       <svg
         width="14"
@@ -578,6 +680,53 @@
       </svg>
     `;
 		return closeBtn;
+	}
+
+	function makeSettingsButton(ariaLabel) {
+		const btn = document.createElement('button');
+		btn.type = 'button';
+		btn.setAttribute('aria-label', ariaLabel);
+		btn.title = ariaLabel;
+		btn.className = HEADER_ICON_BTN_CLASS;
+		btn.innerHTML = `
+      <svg
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true">
+        <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
+        <circle cx="12" cy="12" r="3"/>
+      </svg>
+    `;
+		return btn;
+	}
+
+	function makeBackButton(ariaLabel) {
+		const btn = document.createElement('button');
+		btn.type = 'button';
+		btn.setAttribute('aria-label', ariaLabel);
+		btn.title = ariaLabel;
+		btn.className = HEADER_ICON_BTN_CLASS;
+		btn.innerHTML = `
+      <svg
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.75"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true">
+        <path d="m15 18-6-6 6-6"/>
+      </svg>
+    `;
+		return btn;
 	}
 
 	/* ─────────────── picker row builders (helpers) ──────────────── */
@@ -703,9 +852,13 @@
 			'border outline-none rounded-t-none shadow-none';
 		const header = document.createElement('div');
 		header.className = 'flex items-center justify-between px-3 py-2.5';
+		const headerLeft = document.createElement('div');
+		headerLeft.className = 'flex items-center gap-1.5';
+		const settingsBtn = makeSettingsButton('Manage prompts');
 		const titleEl = document.createElement('span');
 		titleEl.className = 'body-sm font-book text-text-primary leading-4';
 		titleEl.textContent = title;
+		headerLeft.append(settingsBtn, titleEl);
 		const headerRight = document.createElement('div');
 		headerRight.className = 'text-text-muted flex items-center gap-1';
 		const kbd = document.createElement('kbd');
@@ -713,7 +866,7 @@
 		kbd.textContent = 'Esc';
 		const closeBtn = makeCloseButton('Close prompt picker');
 		headerRight.append(kbd, closeBtn);
-		header.append(titleEl, headerRight);
+		header.append(headerLeft, headerRight);
 		const list = document.createElement('div');
 		list.setAttribute('role', 'listbox');
 		list.setAttribute('aria-label', title);
@@ -725,7 +878,12 @@
 			'[scrollbar-width:thin]';
 		const categoryState = loadCategoryState();
 		const promptIndexMap = new Map();
-		if (groupByCategory) {
+		if (PROMPTS.length === 0) {
+			const empty = document.createElement('div');
+			empty.className = 'px-3 py-6 text-center text-xs text-text-tertiary';
+			empty.textContent = 'No prompts yet. Click the gear icon to add one.';
+			list.appendChild(empty);
+		} else if (groupByCategory) {
 			const categories = new Map();
 			PROMPTS.forEach((item, idx) => {
 				const category = item.category || 'General';
@@ -757,7 +915,7 @@
 			});
 		}
 		panel.append(header, list);
-		mountTo.appendChild(panel);
+		mountTo.replaceChildren(panel);
 		panel.focus({ preventScroll: true });
 		const buttons = Array.from(
 			list.querySelectorAll('button[data-prompt-index]')
@@ -766,6 +924,7 @@
 			const cleanup = () => {
 				document.removeEventListener('keydown', onKeyDown, true);
 				closeBtn.removeEventListener('click', onClose);
+				settingsBtn.removeEventListener('click', onManage);
 				buttons.forEach((b) => {
 					b.removeEventListener('click', onSelect);
 				});
@@ -783,6 +942,9 @@
 				if (item) {
 					finish(item, 'selection');
 				}
+			};
+			const onManage = () => {
+				finish(null, 'manage');
 			};
 			const onClose = () => {
 				finish(null, 'close-button');
@@ -829,9 +991,375 @@
 			buttons.forEach((b) => {
 				b.addEventListener('click', onSelect);
 			});
+			settingsBtn.addEventListener('click', onManage);
 			closeBtn.addEventListener('click', onClose);
 			document.addEventListener('keydown', onKeyDown, true);
 			panel.addEventListener('click', onBackdrop);
+		});
+	}
+
+	/* ═══════════════════════════════════════════════════════════════ *
+	 *  showPromptManager(options) — add / edit / delete prompts      *
+	 * ═══════════════════════════════════════════════════════════════ */
+	function showPromptManager({ mountTo, maxListHeight = 320 }) {
+		const panel = document.createElement('div');
+		panel.tabIndex = -1;
+		panel.setAttribute('role', 'dialog');
+		panel.setAttribute('aria-label', 'Manage prompts');
+		panel.className =
+			'border-border-medium bg-surface-secondary w-full rounded-md ' +
+			'border outline-none rounded-t-none shadow-none';
+
+		const header = document.createElement('div');
+		header.className = 'flex items-center justify-between px-3 py-2.5';
+
+		const headerLeft = document.createElement('div');
+		headerLeft.className = 'flex items-center gap-1.5';
+		const backBtn = makeBackButton('Back to prompt picker');
+		const titleEl = document.createElement('span');
+		titleEl.className = 'body-sm font-book text-text-primary leading-4';
+		titleEl.textContent = 'Manage Prompts';
+		headerLeft.append(backBtn, titleEl);
+
+		const headerRight = document.createElement('div');
+		headerRight.className = 'text-text-muted flex items-center gap-1.5';
+		const addBtn = document.createElement('button');
+		addBtn.type = 'button';
+		addBtn.textContent = '+ New';
+		addBtn.className =
+			'border-border-medium bg-surface-primary text-text-primary ' +
+			'hover:bg-surface-tertiary rounded-[4px] border px-2 py-0.5 ' +
+			'text-xs font-medium transition-colors';
+		const resetBtn = document.createElement('button');
+		resetBtn.type = 'button';
+		resetBtn.textContent = 'Reset';
+		resetBtn.title = 'Restore default prompts';
+		resetBtn.className =
+			'border-border-medium text-text-tertiary hover:bg-surface-tertiary ' +
+			'hover:text-text-primary rounded-[4px] border px-2 py-0.5 ' +
+			'text-xs transition-colors';
+		const closeBtn = makeCloseButton('Close prompt manager');
+		headerRight.append(addBtn, resetBtn, closeBtn);
+		header.append(headerLeft, headerRight);
+
+		const body = document.createElement('div');
+		body.style.maxHeight = `${maxListHeight}px`;
+		body.style.minHeight = `${maxListHeight}px`;
+		body.className =
+			'border-border-faint bg-surface-primary mx-3 mb-3 ' +
+			'overflow-y-auto overscroll-contain rounded-md border ' +
+			'[scrollbar-width:thin]';
+
+		panel.append(header, body);
+		mountTo.replaceChildren(panel);
+
+		let mode = 'list'; // 'list' | 'edit'
+		let editingIndex = -1; // -1 means creating a new prompt
+
+		const inputClass =
+			'bg-surface-secondary border-border-medium text-text-primary ' +
+			'placeholder:text-text-muted w-full rounded-md border px-2.5 ' +
+			'py-1.5 text-base focus-visible:outline-none focus-visible:ring-2 ' +
+			'focus-visible:ring-interactive-active';
+
+		function renderListView() {
+			mode = 'list';
+			editingIndex = -1;
+			titleEl.textContent = 'Manage Prompts';
+			backBtn.setAttribute('aria-label', 'Back to prompt picker');
+			backBtn.title = 'Back to prompt picker';
+			addBtn.hidden = false;
+			resetBtn.hidden = false;
+
+			body.replaceChildren();
+
+			if (PROMPTS.length === 0) {
+				const empty = document.createElement('div');
+				empty.className = 'px-3 py-6 text-center text-xs text-text-tertiary';
+				empty.textContent = 'No prompts saved. Click "+ New" to create one.';
+				body.appendChild(empty);
+				return;
+			}
+
+			PROMPTS.forEach((item, idx) => {
+				const row = document.createElement('div');
+				row.className =
+					'flex items-center gap-2.5 px-3 py-2 border-b border-border-faint last:border-b-0';
+
+				row.appendChild(makeIcon(item.icon));
+
+				const info = document.createElement('div');
+				info.className = 'flex min-w-0 flex-1 flex-col gap-0.5';
+
+				const labelEl = document.createElement('span');
+				labelEl.className = 'truncate text-sm font-medium text-text-primary leading-tight';
+				labelEl.textContent = item.label || '(Untitled)';
+
+				const metaEl = document.createElement('span');
+				metaEl.className = 'truncate text-[11px] text-text-tertiary';
+				const cat = item.category || 'General';
+				const encodedTag =
+					(item.prompt || '').length >= LARGE_PROMPT_THRESHOLD ? ' · encoded' : '';
+				metaEl.textContent = `${cat}${encodedTag}`;
+
+				info.append(labelEl, metaEl);
+
+				const rowActions = document.createElement('div');
+				rowActions.className = 'flex flex-none items-center gap-1';
+
+				const editBtn = document.createElement('button');
+				editBtn.type = 'button';
+				editBtn.textContent = 'Edit';
+				editBtn.className =
+					'border-border-medium text-text-secondary hover:bg-surface-tertiary ' +
+					'hover:text-text-primary rounded-[4px] border px-2 py-0.5 text-xs ' +
+					'transition-colors';
+				editBtn.addEventListener('click', () => renderEditView(idx));
+
+				const delBtn = document.createElement('button');
+				delBtn.type = 'button';
+				delBtn.textContent = 'Delete';
+				delBtn.className =
+					'border-border-medium text-text-tertiary hover:bg-surface-tertiary ' +
+					'hover:text-text-primary rounded-[4px] border px-2 py-0.5 text-xs ' +
+					'transition-colors';
+				delBtn.addEventListener('click', () => {
+					PROMPTS.splice(idx, 1);
+					savePrompts(PROMPTS);
+					renderListView();
+				});
+
+				rowActions.append(editBtn, delBtn);
+				row.append(info, rowActions);
+				body.appendChild(row);
+			});
+		}
+
+		function renderEditView(idx = -1) {
+			mode = 'edit';
+			editingIndex = idx;
+			const existing = idx >= 0 ? PROMPTS[idx] : null;
+			titleEl.textContent = existing ? 'Edit Prompt' : 'New Prompt';
+			backBtn.setAttribute('aria-label', 'Back to prompt list');
+			backBtn.title = 'Back to prompt list';
+			addBtn.hidden = true;
+			resetBtn.hidden = true;
+
+			const form = document.createElement('form');
+			form.className = 'flex flex-col gap-2.5 p-3';
+
+			// Label
+			const labelRow = document.createElement('label');
+			labelRow.className = 'flex flex-col gap-1 text-xs font-medium text-text-secondary';
+			labelRow.textContent = 'Label';
+			const labelInput = document.createElement('input');
+			labelInput.type = 'text';
+			labelInput.required = true;
+			labelInput.placeholder = 'e.g. Review PR';
+			labelInput.value = existing?.label || '';
+			labelInput.className = inputClass;
+			labelInput.style.fontSize = '16px';
+			labelRow.appendChild(labelInput);
+
+			// Category + Icon side by side
+			const metaRow = document.createElement('div');
+			metaRow.className = 'grid grid-cols-2 gap-2';
+
+			const catRow = document.createElement('label');
+			catRow.className = 'flex flex-col gap-1 text-xs font-medium text-text-secondary';
+			catRow.textContent = 'Category';
+			const catListId = 'arena-quickchat-categories-datalist';
+			const catInput = document.createElement('input');
+			catInput.type = 'text';
+			catInput.setAttribute('list', catListId);
+			catInput.placeholder = 'General';
+			catInput.value = existing?.category || '';
+			catInput.className = inputClass;
+			catInput.style.fontSize = '16px';
+			const datalist = document.createElement('datalist');
+			datalist.id = catListId;
+			const existingCategories = [
+				...new Set(PROMPTS.map((p) => p.category).filter(Boolean)),
+			];
+			existingCategories.forEach((cat) => {
+				const opt = document.createElement('option');
+				opt.value = cat;
+				datalist.appendChild(opt);
+			});
+			catRow.append(catInput, datalist);
+
+			const iconRow = document.createElement('label');
+			iconRow.className = 'flex flex-col gap-1 text-xs font-medium text-text-secondary';
+			iconRow.textContent = 'Icon';
+			const iconSelect = document.createElement('select');
+			iconSelect.className = inputClass;
+			iconSelect.style.fontSize = '16px';
+			const noneOpt = document.createElement('option');
+			noneOpt.value = '';
+			noneOpt.textContent = '(None)';
+			iconSelect.appendChild(noneOpt);
+			const iconNames = Object.keys(ICONS);
+			if (existing?.icon && !ICONS[existing.icon]) {
+				iconNames.unshift(existing.icon);
+			}
+			iconNames.forEach((name) => {
+				const opt = document.createElement('option');
+				opt.value = name;
+				opt.textContent = name;
+				iconSelect.appendChild(opt);
+			});
+			iconSelect.value = existing?.icon || '';
+			iconRow.appendChild(iconSelect);
+
+			metaRow.append(catRow, iconRow);
+
+			// Description
+			const descRow = document.createElement('label');
+			descRow.className = 'flex flex-col gap-1 text-xs font-medium text-text-secondary';
+			descRow.textContent = 'Description';
+			const descInput = document.createElement('input');
+			descInput.type = 'text';
+			descInput.placeholder = 'Short subtitle shown in the picker';
+			descInput.value = existing?.description || '';
+			descInput.className = inputClass;
+			descInput.style.fontSize = '16px';
+			descRow.appendChild(descInput);
+
+			// Prompt text
+			const promptRow = document.createElement('label');
+			promptRow.className = 'flex flex-col gap-1 text-xs font-medium text-text-secondary';
+			const promptHeader = document.createElement('div');
+			promptHeader.className = 'flex items-center justify-between';
+			const promptLabelText = document.createElement('span');
+			promptLabelText.textContent = 'Prompt (use $[Field] for inputs)';
+			const encodeHint = document.createElement('span');
+			encodeHint.className = 'text-[11px] font-normal text-text-tertiary';
+			promptHeader.append(promptLabelText, encodeHint);
+
+			const promptInput = document.createElement('textarea');
+			promptInput.rows = 4;
+			promptInput.required = true;
+			promptInput.placeholder = 'Write your prompt here...';
+			promptInput.value = existing?.prompt || '';
+			promptInput.className = inputClass + ' resize-y';
+			promptInput.style.fontSize = '16px';
+
+			const updateEncodeHint = () => {
+				const len = promptInput.value.length;
+				encodeHint.textContent =
+					len >= LARGE_PROMPT_THRESHOLD
+						? `${len} chars · Base64-encoded`
+						: `${len} chars`;
+			};
+			promptInput.addEventListener('input', updateEncodeHint);
+			updateEncodeHint();
+
+			promptRow.append(promptHeader, promptInput);
+
+			// Actions
+			const actions = document.createElement('div');
+			actions.className = 'flex items-center justify-end gap-2 pt-1';
+
+			const cancelBtn = document.createElement('button');
+			cancelBtn.type = 'button';
+			cancelBtn.textContent = 'Cancel';
+			cancelBtn.className =
+				'border-border-medium text-text-secondary hover:bg-surface-tertiary ' +
+				'hover:text-text-primary rounded-md border px-3 py-1.5 text-xs ' +
+				'font-medium transition-colors';
+			cancelBtn.addEventListener('click', renderListView);
+
+			const saveBtn = document.createElement('button');
+			saveBtn.type = 'submit';
+			saveBtn.textContent = existing ? 'Save Changes' : 'Add Prompt';
+			saveBtn.className =
+				'bg-surface-tertiary text-text-primary border-border-medium ' +
+				'hover:opacity-90 rounded-md border px-3 py-1.5 text-xs ' +
+				'font-medium transition-opacity';
+
+			actions.append(cancelBtn, saveBtn);
+			form.append(labelRow, metaRow, descRow, promptRow, actions);
+
+			form.addEventListener('keydown', (e) => {
+				if (e.key !== 'Escape') {
+					e.stopPropagation();
+				}
+			});
+
+			form.addEventListener('submit', (e) => {
+				e.preventDefault();
+				const entry = {
+					category: catInput.value.trim(),
+					icon: iconSelect.value,
+					label: labelInput.value.trim(),
+					description: descInput.value.trim(),
+					prompt: promptInput.value.trim(),
+				};
+				if (!entry.label || !entry.prompt) return;
+
+				if (editingIndex >= 0 && editingIndex < PROMPTS.length) {
+					PROMPTS[editingIndex] = entry;
+				} else {
+					PROMPTS.push(entry);
+				}
+				savePrompts(PROMPTS);
+				renderListView();
+			});
+
+			body.replaceChildren(form);
+			labelInput.focus();
+		}
+
+		renderListView();
+		panel.focus({ preventScroll: true });
+
+		return new Promise((resolve) => {
+			const cleanup = () => {
+				document.removeEventListener('keydown', onKeyDown, true);
+				closeBtn.removeEventListener('click', onClose);
+				backBtn.removeEventListener('click', onBack);
+				addBtn.removeEventListener('click', onAdd);
+				resetBtn.removeEventListener('click', onReset);
+				panel.remove();
+			};
+			const finish = (dismissedBy) => {
+				cleanup();
+				resolve({ dismissedBy });
+			};
+			const onClose = () => finish('close-button');
+			const onBack = () => {
+				if (mode === 'edit') {
+					renderListView();
+				} else {
+					finish('back');
+				}
+			};
+			const onAdd = () => renderEditView(-1);
+			const onReset = () => {
+				if (!window.confirm('Reset all prompts back to the built-in defaults?')) {
+					return;
+				}
+				PROMPTS = cloneDefaultPrompts();
+				try {
+					localStorage.removeItem(PROMPTS_STORAGE_KEY);
+				} catch {
+					// Ignore storage errors.
+				}
+				renderListView();
+			};
+			const onKeyDown = (e) => {
+				if (e.key === 'Escape') {
+					e.preventDefault();
+					e.stopPropagation();
+					finish('escape');
+				}
+			};
+
+			closeBtn.addEventListener('click', onClose);
+			backBtn.addEventListener('click', onBack);
+			addBtn.addEventListener('click', onAdd);
+			resetBtn.addEventListener('click', onReset);
+			document.addEventListener('keydown', onKeyDown, true);
 		});
 	}
 
@@ -880,8 +1408,9 @@
 			input.className =
 				'bg-surface-secondary border-border-medium text-text-primary ' +
 				'placeholder:text-text-muted w-full rounded-md border px-2.5 ' +
-				'py-1.5 text-sm focus-visible:outline-none focus-visible:ring-2 ' +
+				'py-1.5 text-base focus-visible:outline-none focus-visible:ring-2 ' +
 				'focus-visible:ring-interactive-active';
+			input.style.fontSize = '16px'; // prevents iOS Safari auto-zoom on focus
 
 			row.appendChild(input);
 			form.appendChild(row);
@@ -979,30 +1508,44 @@
 
 		let finalPrompt = null;
 		try {
-			const result = await showPromptPicker({
-				mountTo: host,
-				...PICKER_OPTIONS,
-				...overrides,
-			});
+			while (true) {
+				const result = await showPromptPicker({
+					mountTo: host,
+					...PICKER_OPTIONS,
+					...overrides,
+				});
 
-			if (result && result.item && result.dismissedBy === 'selection') {
-				const rawPrompt = result.item.prompt ?? result.item.label;
-				const uniqueFields = getUniqueFields(rawPrompt);
-
-				if (uniqueFields.size > 0) {
-					// Picker panel is already disposed; reuse the same host slot for fields.
-					const formResult = await showFieldForm({
+				if (result && result.dismissedBy === 'manage') {
+					const mgrResult = await showPromptManager({
 						mountTo: host,
-						item: result.item,
-						promptText: rawPrompt,
-						uniqueFields,
+						maxListHeight: overrides.maxListHeight ?? PICKER_OPTIONS.maxListHeight,
 					});
-					if (formResult && formResult.dismissedBy === 'submit') {
-						finalPrompt = formResult.prompt;
+					if (mgrResult && mgrResult.dismissedBy === 'back') {
+						continue;
 					}
-				} else {
-					finalPrompt = rawPrompt;
+					break;
 				}
+
+				if (result && result.item && result.dismissedBy === 'selection') {
+					const rawPrompt = result.item.prompt ?? result.item.label;
+					const uniqueFields = getUniqueFields(rawPrompt);
+
+					if (uniqueFields.size > 0) {
+						// Picker panel is already disposed; reuse the same host slot for fields.
+						const formResult = await showFieldForm({
+							mountTo: host,
+							item: result.item,
+							promptText: rawPrompt,
+							uniqueFields,
+						});
+						if (formResult && formResult.dismissedBy === 'submit') {
+							finalPrompt = formResult.prompt;
+						}
+					} else {
+						finalPrompt = rawPrompt;
+					}
+				}
+				break;
 			}
 		} finally {
 			closePicker();
@@ -1038,6 +1581,7 @@
 		pickerState = null;
 		quickBtn?.setAttribute('aria-expanded', 'false');
 		quickBtn?.setAttribute('data-state', 'closed');
+		resetViewportZoom();
 		log('picker closed');
 	}
 
