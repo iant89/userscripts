@@ -1,400 +1,1264 @@
 // ==UserScript==
-// @name         Arena.ai Toolkit (Zoom Guard + Scroll + Quick Chat)
+// @name         Arena · Quick Chat
 // @namespace    https://arena.ai/
-// @version      1.5
-// @description  Zoom reset, auto scroll-to-bottom, quick-chat button replacing Model selector, mode-aware
-// @match        https://arena.ai/*
-// @match        https://*.arena.ai/*
-// @run-at       document-start
+// @version      2.2.0
+// @description  Replaces the disabled "Model" button with a Quick Chat button that opens the prompt picker in place of the chat panel.
+// @match        https://arena.ai/agent/*
+// @run-at       document-idle
 // @grant        none
 // ==/UserScript==
+(function() {
+	'use strict';
 
-(function () {
-  'use strict';
+	['gesturestart', 'gesturechange','gestureend'].forEach(type => {
+		document.addEventListener(type, e => e.preventDefault(), { passive: false });
+	});
 
-  /* ============================================================
-   *  1. Zoom guard (always active, all modes)
-   * ============================================================ */
 
-  const ZOOM_THRESHOLD     = 1.01;
-  const ZOOM_DEBOUNCE_MS   = 250;
-  const RESTORE_CEILING_MS = 400;
 
-  const viewportMeta = document.querySelector('meta[name="viewport"]');
-  const PRISTINE_VIEWPORT = viewportMeta
-    ? (viewportMeta.getAttribute('content') || 'width=device-width, initial-scale=1')
-    : 'width=device-width, initial-scale=1';
+	/* ─────────────────────────── CONFIG ─────────────────────────── */
+	const CONFIG = {
+		disabledButton: 'button[aria-disabled="true"][data-slot="tooltip-trigger"]',
+		disabledTextHint: 'Model',
+		sourceButton: 'button[role="combobox"][aria-label="Mode"]',
+		input: '.tiptap.ProseMirror[contenteditable="true"]',
+		sendButton: 'button[data-perf-target="send"][aria-label="Send message"]',
+		stopButton: 'button[data-perf-target="send"][aria-label="Stop generating"]',
+		// The chat panel to hide + replace with the picker.
+		// Selector keys on two very distinctive classes so it survives Tailwind shuffles.
+		pickerContainer: 'div[class*="rounded-[14px]"][class*="rounded-t-none"]',
+		label: 'Quick Chat',
+		streamingHint: 'Waiting for the agent to finish…',
+		diffButton: 'button[aria-label^="Open diff with"]',
+		noChangesText: 'No Changes',
+		noChangesClassHints: ['h-[26px]', 'shrink-0'],
+		phrases: [{
+				category: '',
+				icon: 'zap',
+				label: 'Continue',
+				description: 'Starts work on the next item in this phase.',
+				prompt: 'Inspect the current codebase and ROADMAP.md, find the next unchecked item in the current phase, then start implementing it completly.',
 
-  function isPageZoomed() {
-    return !!window.visualViewport && window.visualViewport.scale > ZOOM_THRESHOLD;
-  }
+//find the next unchecked item in the current phase, and implement it completely before moving on.
+			},
+			{
+				category: 'Debugging & Troubleshooting',
+				icon: 'search',
+				label: 'Find the root cause',
+				description: 'Lists top 3 error causes and checks.',
+				prompt: 'What is the root cause of this error? Give me the 3 most likely reasons ranked by probability, plus a quick command or log to confirm each.',
+			},
+			{
+				category: 'Debugging & Troubleshooting',
+				icon: 'bug',
+				label: 'Minimal fix only',
+				description: 'Fixes bugs with the smallest diff.',
+				prompt: 'Fix this bug with the smallest possible diff. Do not refactor unrelated code or change the public function signature.',
+			},
+			{
+				category: 'Debugging & Troubleshooting',
+				icon: 'git-commit-vertical',
+				label: 'Rubber-duck walkthrough',
+				description: 'Traces code line by line.',
+				prompt: 'Walk through this function line by line with [sample input] and show me where the state diverges from [expected output].',
+			},
 
-  function resetZoomWorkaround() {
-    const viewport = document.querySelector('meta[name="viewport"]');
-    if (!viewport) return;
-    const base = PRISTINE_VIEWPORT
-      .split(',')
-      .map(s => s.trim())
-      .filter(s => s && !/^(?:maximum|minimum|initial)-scale\s*=|^user-scalable\s*=/i.test(s))
-      .join(', ');
-    viewport.setAttribute('content', `${base}, maximum-scale=1`);
-    void document.documentElement.offsetHeight;
-    const start = Date.now();
-    (function restore() {
-      const done = !isPageZoomed() || Date.now() - start > RESTORE_CEILING_MS;
-      if (!done) return requestAnimationFrame(restore);
-      if (viewport.isConnected) viewport.setAttribute('content', PRISTINE_VIEWPORT);
-    })();
-  }
 
-  let zoomTimer = null;
-  function onViewportResize() {
-    if (!isPageZoomed()) return;
-    if (document.activeElement?.matches('input, textarea, [contenteditable]')) return;
-    clearTimeout(zoomTimer);
-    zoomTimer = setTimeout(() => { if (isPageZoomed()) resetZoomWorkaround(); }, ZOOM_DEBOUNCE_MS);
-  }
+			{
+				category: 'Refactoring & Code Review',
+				icon: 'git-compare',
+				label: 'Spot edge cases',
+				description: 'Finds bugs, security flaws, and edge cases.',
+				prompt: 'Review this code strictly for bugs, race conditions, security flaws, and edge cases. Skip style nitpicks.',
+			},
+			{
+				category: 'Refactoring & Code Review',
+				icon: 'sparkles',
+				label: 'Clean up safely',
+				description: 'Improves readability without changing behavior.',
+				prompt: 'Refactor this for readability without changing its behavior. Keep the exact same inputs and outputs.',
+			},
+			{
+				category: 'Refactoring & Code Review',
+				icon: 'zap',
+				label: 'Check complexity',
+				description: 'Checks time/space complexity and optimizations.',
+				prompt: 'What is the time and space complexity of this block, and how can I optimize it for larger inputs?',
+			},
+			{
+				category: 'Testing & Edge Cases',
+				icon: 'file-code',
+				label: 'Test expected behavior',
+				description: 'Generates unit tests and boundary cases.',
+				prompt: 'Write unit tests using [framework] for a function that should [expected behavior]. Include happy path, null/empty inputs, and boundary cases.',
+			},
+			{
+				category: 'Testing & Edge Cases',
+				icon: 'bug',
+				label: 'Break my code',
+				description: 'Generates 5 malformed inputs to break logic.',
+				prompt: 'Give me 5 weird or malformed inputs that would break this logic.',
+			},
+			{
+				category: 'Output & Pacing Control',
+				icon: 'code',
+				label: 'Stop the fluff',
+				description: 'Outputs code only without explanations.',
+				prompt: 'Code only. No intro, no explanation, no placeholders.',
+			},
+			{
+				category: 'Output & Pacing Control',
+				icon: 'message-square',
+				label: 'Clarify before coding',
+				description: 'Asks clarifying questions before coding.',
+				prompt: 'Before writing any code, ask me 3–5 quick questions to clarify edge cases and constraints.',
+			},
+			{
+				category: 'Output & Pacing Control',
+				icon: 'git-compare-arrows',
+				label: 'Diff-only updates',
+				description: 'Shows only changed lines with context.',
+				prompt: 'Show me only the changed lines with 2 lines of context above and below—don\'t reprint the whole file.',
+			},
+			{
+				category: 'Git, CLI & Docs',
+				icon: 'git-commit',
+				label: 'Conventional commit',
+				description: 'Writes a concise conventional commit message.',
+				prompt: 'Write a conventional commit message for this diff with a subject under 60 characters and concise bullet points.',
+			},
+			{
+				category: 'Git, CLI & Docs',
+				icon: 'terminal',
+				label: 'One-liner terminal help',
+				description: 'Provides a single CLI command with flag explanations.',
+				prompt: 'Give me a single bash/CLI command to [goal], then briefly explain each flag.',
+			},
+			{
+				category: 'Roadmap & Planning',
+				icon: 'workflow',
+				label: 'Execute next phase',
+				description: 'Implements the next unchecked phase in ROADMAP.md.',
+				prompt: 'Read ROADMAP.md, find the next unchecked item in the current phase, and implement it completely before moving on.',
+			},
+			{
+				category: 'Roadmap & Planning',
+				icon: 'git-merge',
+				label: 'Sync roadmap progress',
+				description: 'Checks off completed tasks in ROADMAP.md.',
+				prompt: 'Review our recent changes against ROADMAP.md and update the checkboxes to mark completed tasks as done.',
+			},
+			{
+				category: 'Roadmap & Planning',
+				icon: 'git-fork',
+				label: 'Break down phase',
+				description: 'Splits a phase into small, actionable tasks.',
+				prompt: 'Break down Phase [X] in ROADMAP.md into small, atomic checklist items with clear acceptance criteria and file paths.',
+			},
+			{
+				category: 'Roadmap & Planning',
+				icon: 'search',
+				label: 'Audit phase completion',
+				description: 'Verifies if all phase requirements are met.',
+				prompt: 'Audit the codebase against Phase [X] in ROADMAP.md. List any missing requirements, edge cases, or unverified tasks before we mark the phase complete.',
+			},
+			{
+				category: 'Roadmap & Planning',
+				icon: 'git-graph',
+				label: 'Phase status summary',
+				description: 'Summarizes progress across all roadmap phases.',
+				prompt: 'Summarize our current status across all phases in ROADMAP.md, highlighting completed work, blockers, and the immediate next step.',
+			},
+			{
+				category: 'Roadmap & Planning',
+				icon: 'git-compare-arrows',
+				label: 'Reprioritize phases',
+				description: 'Reorders phases based on dependencies and scope.',
+				prompt: 'Review ROADMAP.md for dependency bottlenecks or scope creep, and suggest a cleaner phase order without dropping core features.',
+			},
+			{
+				category: 'Roadmap & Planning',
+				icon: 'git-pull-request-draft',
+				label: 'Draft full roadmap',
+				description: 'Creates a phased ROADMAP.md from a project idea.',
+				prompt: 'Create a phased ROADMAP.md for [project/feature]. Organize it into incremental milestones with Markdown checkboxes, clear goals, and a "Definition of Done" for each phase.',
+			},
+			{
+				category: 'Roadmap & Planning',
+				icon: 'git-branch-plus',
+				label: 'Append new phase',
+				description: 'Adds a new phase matching the existing roadmap style.',
+				prompt: 'Read ROADMAP.md to match its exact formatting, then append a new Phase [X] for [feature/goal] with actionable checklist items and acceptance criteria.',
+			},
+			{
+				category: 'Roadmap & Planning',
+				icon: 'sparkles',
+				label: 'Propose next phases',
+				description: 'Suggests future phases based on the current codebase.',
+				prompt: 'Inspect the current codebase and ROADMAP.md, then propose 2–3 logical follow-up phases covering missing features, hardening, or performance improvements.',
+			},
+			{
+				category: 'Roadmap & Planning',
+				icon: 'git-pull-request-create',
+				label: 'Insert prerequisite phase',
+				description: 'Adds a setup or refactor phase before an existing one.',
+				prompt: 'Insert a new prerequisite phase before Phase [X] in ROADMAP.md to handle [prep work/refactor], and renumber all subsequent phases accordingly.',
+				inputFields: true,
+			},
+			{
+				category: 'Audits',
+				icon: 'LAYOUT_LIST',
+				label: 'Roadmap Reconciliation Audit',
+				description: 'Audit the codebase against its roadmap and requirements, identify missing or incomplete work, edge cases, unverified tasks, dependency bottlenecks, obsolete requirements, and scope creep, then rebuild ROADMAP.md based on the project’s actual state.',
+				prompt: decodePrompt(ENCODED_PROMPTS.ROADMAP_RECONCILIATION),
+			},
+		],
+	};
+	/* ────────────────────── PICKER OPTIONS ──────────────────────── */
+	const PICKER_OPTIONS = {
+		title: CONFIG.label,
+		maxListHeight: 320,
+		minListHeight: 320,
+		groupByCategory: true,
+		stickyCategories: true,
+	};
+	/* ─────────────────────── PROMPTS ────────────────────────────── *
+	 * The picker references `PROMPTS` directly. Alias to config.
+	 * ────────────────────────────────────────────────────────────── */
+	const PROMPTS = CONFIG.phrases;
+	/* ─────────────────────────── ICONS ──────────────────────────── */
 
-  if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', onViewportResize, { passive: true });
-    if (isPageZoomed()) onViewportResize();
-  }
+	// download icons from https://lucide.dev/icons/
+	const ICONS = {
+		github: `
+      <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/>
+      <path d="M9 18c-4.51 2-5-2-7-2"/>
+    `,
+		'git-branch': `
+      <line x1="6" x2="6" y1="3" y2="15"/>
+      <circle cx="18" cy="6" r="3"/>
+      <circle cx="6" cy="18" r="3"/>
+      <path d="M18 9a9 9 0 0 1-9 9"/>
+    `,
+		'git-pull-request': `
+      <circle cx="18" cy="18" r="3"/>
+      <circle cx="6" cy="6" r="3"/>
+      <path d="M13 6h3a2 2 0 0 1 2 2v7"/>
+      <line x1="6" x2="6" y1="9" y2="21"/>
+    `,
+		'LAYOUT_LIST': `
+			<rect width="7" height="7" x="3" y="3" rx="1"/>
+			<rect width="7" height="7" x="3" y="14" rx="1"/>
+			<path d="M14 4h7"/>
+			<path d="M14 9h7"/>
+			<path d="M14 15h7"/>
+			<path d="M14 20h7"/>
+		`,
+		workflow: `
+      <rect width="8" height="8" x="3" y="3" rx="2"/>
+      <path d="M7 11v4a2 2 0 0 0 2 2h4"/>
+      <rect width="8" height="8" x="13" y="13" rx="2"/>
+    `,
+		code: `
+      <polyline points="16 18 22 12 16 6"/>
+      <polyline points="8 6 2 12 8 18"/>
+    `,
+		APP: `
+			<path d="M14 21H4C2.89543 21 2 20.1046 2 19V5C2 3.89543 2.89543 3 4 3H20C21.1046 3 22 3.89543 22 5V15" stroke="currentColor" stroke-linecap="round" />
+			<path d="M2 7L22 7" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+			<path d="M5 5.01L5.01 4.99889" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+			<path d="M8 5.01L8.01 4.99889" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+			<path d="M11 5.01L11.01 4.99889" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+			<path fill-rule="evenodd" clip-rule="evenodd" d="M22.0822 18.3651C22.576 18.6689 22.5457 19.4082 22.0371 19.4658L19.4705 19.7568L18.3193 22.0691C18.0911 22.5273 17.386 22.3029 17.2695 21.735L16.0142 15.619C15.9157 15.139 16.3471 14.837 16.7644 15.0937L22.0822 18.3651Z" stroke="currentColor" />
+            `,
+		IMAGE: `
+			<path d="M21 3.6V20.4C21 20.7314 20.7314 21 20.4 21H3.6C3.26863 21 3 20.7314 3 20.4V3.6C3 3.26863 3.26863 3 3.6 3H20.4C20.7314 3 21 3.26863 21 3.6Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+			<path d="M3 16L10 13L21 18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+			<path d="M16 10C14.8954 10 14 9.10457 14 8C14 6.89543 14.8954 6 16 6C17.1046 6 18 6.89543 18 8C18 9.10457 17.1046 10 16 10Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+            `,
+		terminal: `
+      <polyline points="4 17 10 11 4 5"/>
+      <line x1="12" x2="20" y1="19" y2="19"/>
+    `,
+		sparkles: `
+      <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>
+    `,
+		bug: `
+      <path d="m8 2 1.88 1.88"/>
+      <path d="M14.12 3.88 16 2"/>
+      <path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1"/>
+      <path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6"/>
+      <path d="M12 20v-9"/>
+      <path d="M6.53 9C4.6 8.8 3 7.1 3 5"/>
+      <path d="M6 13H2"/>
+      <path d="M3 21c0-2.1 1.7-3.9 3.8-4"/>
+      <path d="M20.97 5c0 2.1-1.6 3.8-3.5 4"/>
+      <path d="M22 13h-4"/>
+      <path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"/>
+    `,
+		'message-square': `
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+    `,
+		search: `
+      <circle cx="11" cy="11" r="8"/>
+      <path d="m21 21-4.3-4.3"/>
+    `,
+		zap: `
+      <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>
+    `,
+	};
 
-  /* ============================================================
-   *  2. Shared helpers
-   * ============================================================ */
+	const ENCODED_PROMPTS = {
+		'ROADMAP_RECONCILIATION': 'UGVyZm9ybSBhIFJvYWRtYXAgUmVjb25jaWxpYXRpb24gQXVkaXQgb2YgdGhpcyBwcm9qZWN0LiAgWW91ciBnb2FsIGlzIHRvIGRldGVybWluZSB0aGUgcHJvamVjdOKAmXMgYWN0dWFsIGltcGxlbWVudGF0aW9uIHN0YXRlIGFuZCByZWJ1aWxkIFJPQURNQVAubWQgc28gdGhhdCBpdCBhY2N1cmF0ZWx5IHJlZmxlY3RzIHdoYXQgaGFzIGJlZW4gY29tcGxldGVkLCB3aGF0IHJlbWFpbnMsIHdoYXQgaXMgYmxvY2tlZCwgYW5kIHdoYXQgc2hvdWxkIGhhcHBlbiBuZXh0LiAgMS4gQXVkaXQgdGhlIEV4aXN0aW5nIFByb2plY3QgIFRob3JvdWdobHkgaW5zcGVjdCB0aGUgY29kZWJhc2UsIGRvY3VtZW50YXRpb24sIGNvbmZpZ3VyYXRpb24sIHRlc3RzLCBzY3JpcHRzLCBpc3N1ZXMsIFRPRE9zLCBhbmQgZXhpc3RpbmcgUk9BRE1BUC5tZC4gIERvIG5vdCBhc3N1bWUgdGhhdCBkb2N1bWVudGF0aW9uIG9yIHJvYWRtYXAgaXRlbXMgYXJlIGNvcnJlY3QuIFRyZWF0IHRoZSBjb2RlYmFzZSBhcyB0aGUgcHJpbWFyeSBzb3VyY2Ugb2YgdHJ1dGggYW5kIHZlcmlmeSBjbGFpbXMgYWdhaW5zdCB0aGUgYWN0dWFsIGltcGxlbWVudGF0aW9uLiAgMi4gSWRlbnRpZnkgR2FwcyAgRmluZCBhbmQgZG9jdW1lbnQ6ICAqIE1pc3NpbmcgcmVxdWlyZW1lbnRzICogUGFydGlhbGx5IGltcGxlbWVudGVkIHJlcXVpcmVtZW50cyAqIEltcGxlbWVudGVkIGJ1dCB1bnZlcmlmaWVkIGZ1bmN0aW9uYWxpdHkgKiBNaXNzaW5nIHRlc3RzICogTWlzc2luZyBlcnJvciBoYW5kbGluZyAqIE1pc3NpbmcgZWRnZSBjYXNlcyAqIEZhaWx1cmUgYW5kIHJlY292ZXJ5IHNjZW5hcmlvcyAqIFNlY3VyaXR5IG9yIHJlbGlhYmlsaXR5IGdhcHMgKiBBcmNoaXRlY3R1cmFsIGluY29uc2lzdGVuY2llcyAqIERlYWQgb3Igb2Jzb2xldGUgcm9hZG1hcCBpdGVtcyAqIFJlcXVpcmVtZW50cyB0aGF0IGNvbmZsaWN0IHdpdGggdGhlIGN1cnJlbnQgaW1wbGVtZW50YXRpb24gKiBVbmRvY3VtZW50ZWQgZnVuY3Rpb25hbGl0eSBhbHJlYWR5IHByZXNlbnQgaW4gdGhlIGNvZGViYXNlICAzLiBBdWRpdCBEZXBlbmRlbmNpZXMgYW5kIEJsb2NrZXJzICBJZGVudGlmeTogICogRGVwZW5kZW5jeSBib3R0bGVuZWNrcyAqIFRhc2tzIGJsb2NrZWQgYnkgdW5maW5pc2hlZCBmb3VuZGF0aW9uYWwgd29yayAqIEluY29ycmVjdCBpbXBsZW1lbnRhdGlvbiBvcmRlcmluZyAqIEV4dGVybmFsIGRlcGVuZGVuY2llcyB0aGF0IGNyZWF0ZSByaXNrICogQXJjaGl0ZWN0dXJhbCBwcmVyZXF1aXNpdGVzICogVGFza3MgdGhhdCBzaG91bGQgYmUgY29tcGxldGVkIGJlZm9yZSBvdGhlciByb2FkbWFwIGl0ZW1zICBEZXRlcm1pbmUgdGhlIHByb2plY3TigJlzIGNyaXRpY2FsIHBhdGggd2hlcmUgcG9zc2libGUuICA0LiBBdWRpdCBTY29wZSAgTG9vayBmb3Igc2NvcGUgY3JlZXAgYW5kIGRpc3Rpbmd1aXNoIGJldHdlZW46ICAqIENvcmUgcmVxdWlyZW1lbnRzICogUmVxdWlyZWQgc3VwcG9ydGluZyB3b3JrICogSW1wb3J0YW50IGltcHJvdmVtZW50cyAqIE5pY2UtdG8taGF2ZSBmZWF0dXJlcyAqIEV4cGVyaW1lbnRhbCBpZGVhcyAqIFdvcmsgdGhhdCBzaG91bGQgZXhwbGljaXRseSByZW1haW4gb3V0IG9mIHNjb3BlICBEbyBub3QgYmxpbmRseSBhZGQgZXZlcnkgZGlzY292ZXJlZCBpZGVhIHRvIHRoZSByb2FkbWFwLiAgNS4gVmVyaWZ5IENvbXBsZXRpb24gIEZvciBlYWNoIGV4aXN0aW5nIHJvYWRtYXAgaXRlbSwgZGV0ZXJtaW5lIGl0cyBhY3R1YWwgc3RhdHVzLiAgVXNlIHN0YXR1c2VzIHN1Y2ggYXM6ICAqIFBMQU5ORUQgKiBJTl9QUk9HUkVTUyAqIFBBUlRJQUwgKiBJTVBMRU1FTlRFRCAqIFRFU1RFRCAqIFZFUklGSUVEICogQkxPQ0tFRCAqIE9CU09MRVRFICBEbyBub3QgbWFyayBmdW5jdGlvbmFsaXR5IGFzIGNvbXBsZXRlIG1lcmVseSBiZWNhdXNlIHJlbGF0ZWQgY29kZSBleGlzdHMuIExvb2sgZm9yIGV2aWRlbmNlIHRoYXQgdGhlIGJlaGF2aW9yIGFjdHVhbGx5IHdvcmtzLiAgNi4gUmVjb25jaWxlIHRoZSBSb2FkbWFwICBBZnRlciBjb21wbGV0aW5nIHRoZSBhdWRpdCwgcmVidWlsZCBST0FETUFQLm1kIGZyb20gdGhlIHByb2plY3TigJlzIGFjdHVhbCBzdGF0ZS4gIFRoZSBuZXcgcm9hZG1hcCBzaG91bGQ6ICAqIFJlbW92ZSBvYnNvbGV0ZSB3b3JrICogQ29ycmVjdCBpbmFjY3VyYXRlIGFzc3VtcHRpb25zICogQWRkIGdlbnVpbmVseSBtaXNzaW5nIHJlcXVpcmVtZW50cyAqIEluY2x1ZGUgaW1wb3J0YW50IGVkZ2UtY2FzZSBhbmQgdmVyaWZpY2F0aW9uIHdvcmsgKiBSZXNvbHZlIGRlcGVuZGVuY3kgb3JkZXJpbmcgKiBTZXBhcmF0ZSBmb3VuZGF0aW9uYWwgd29yayBmcm9tIGZlYXR1cmUgd29yayAqIFByaW9yaXRpemUgY3JpdGljYWwgYmxvY2tlcnMgKiBQcmV2ZW50IHVubmVjZXNzYXJ5IHNjb3BlIGV4cGFuc2lvbiAqIENsZWFybHkgZGVmaW5lIHdoYXQg4oCcZG9uZeKAnSBtZWFucyBmb3IgbWFqb3IgbWlsZXN0b25lcyAgT3JnYW5pemUgdGhlIHJvYWRtYXAgaW50byBsb2dpY2FsIHBoYXNlcyBiYXNlZCBvbiBkZXBlbmRlbmNpZXMgYW5kIGltcGxlbWVudGF0aW9uIHByaW9yaXR5IHJhdGhlciB0aGFuIHNpbXBseSBwcmVzZXJ2aW5nIHRoZSBleGlzdGluZyBvcmRlci4gIDcuIERvIE5vdCBIaWRlIFByb2JsZW1zICBJZiB0aGUgcHJvamVjdCBoYXMgYXJjaGl0ZWN0dXJhbCBwcm9ibGVtcywgaW5jb21wbGV0ZSBmZWF0dXJlcywgY29udHJhZGljdG9yeSByZXF1aXJlbWVudHMsIG9yIHNpZ25pZmljYW50IHRlY2huaWNhbCBkZWJ0LCBleHBsaWNpdGx5IHN1cmZhY2UgdGhlbS4gIERvIG5vdCBtb2RpZnkgdGhlIHJvYWRtYXAgc2ltcGx5IHRvIG1ha2UgdGhlIHByb2plY3QgYXBwZWFyIG1vcmUgY29tcGxldGUuICBUaGUgb2JqZWN0aXZlIGlzIGFjY3VyYWN5LCBub3Qgb3B0aW1pc20uICA4LiBGaW5hbCBEZWxpdmVyYWJsZXMgIFByb3ZpZGU6ICAxLiBBIGNvbmNpc2UgUm9hZG1hcCBSZWNvbmNpbGlhdGlvbiBBdWRpdCBzdW1tYXJpemluZyB0aGUgcHJvamVjdOKAmXMgY3VycmVudCBzdGF0ZS4gMi4gQSBsaXN0IG9mIHNpZ25pZmljYW50IGZpbmRpbmdzIGdyb3VwZWQgYnk6ICAgICAqIE1pc3NpbmcgUmVxdWlyZW1lbnRzICAgICAqIEluY29tcGxldGUgV29yayAgICAgKiBVbnZlcmlmaWVkIFdvcmsgICAgICogRWRnZSBDYXNlcyAgICAgKiBEZXBlbmRlbmN5IEJvdHRsZW5lY2tzICAgICAqIFNjb3BlIENyZWVwICAgICAqIFRlY2huaWNhbCBEZWJ0IC8gUmlza3MgMy4gQSBzdW1tYXJ5IG9mIHdoYXQgY2hhbmdlZCBmcm9tIHRoZSBwcmV2aW91cyByb2FkbWFwLiA0LiBBIGNvbXBsZXRlbHkgcmVidWlsdCBST0FETUFQLm1kLiAgVGhlIHJlYnVpbHQgcm9hZG1hcCBtdXN0IGJlIGdyb3VuZGVkIGluIGV2aWRlbmNlIGZyb20gdGhlIGFjdHVhbCBjb2RlYmFzZSBhbmQgc2hvdWxkIHJlcHJlc2VudCB0aGUgbW9zdCByZWFsaXN0aWMgcGF0aCBmcm9tIHRoZSBwcm9qZWN04oCZcyBjdXJyZW50IHN0YXRlIHRvIGEgcHJvZHVjdGlvbi1yZWFkeSBpbXBsZW1lbnRhdGlvbi4=',
 
-  function isVisible(el) {
-    if (!el || !el.isConnected) return false;
-    if (typeof el.checkVisibility === 'function') {
-      if (!el.checkVisibility({ checkOpacity: false, checkVisibilityCSS: true })) return false;
-    } else {
-      const cs = getComputedStyle(el);
-      if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+	};
+
+
+
+
+	const QUICK_CHAT_ICON = `
+    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+    <path d="M8 10h.01"/>
+    <path d="M12 10h.01"/>
+    <path d="M16 10h.01"/>
+  `;
+	const HIDDEN_CLASS = 'arena-quickchat-hide';
+	const DISABLED_CLASSES = [
+		'opacity-50',
+		'cursor-not-allowed',
+		'pointer-events-none',
+	];
+	const CATEGORY_STATE_KEY = 'arena-quickchat-category-state';
+	const log = (...a) => console.log('[QuickChat]', ...a);
+	/* ─────────────────────────── state ──────────────────────────── */
+	let quickBtn = null;
+	let pickerState = null; // { container, host }
+	/* ─────────────── category collapse state ────────────────────── */
+	function loadCategoryState() {
+		try {
+			const raw = localStorage.getItem(CATEGORY_STATE_KEY);
+			if (!raw) return {};
+			const parsed = JSON.parse(raw);
+			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+				return {};
+			}
+			return parsed;
+		} catch {
+			return {};
+		}
+	}
+
+	function saveCategoryState(state) {
+		try {
+			localStorage.setItem(
+				CATEGORY_STATE_KEY,
+				JSON.stringify(state)
+			);
+		} catch {
+			// Ignore storage failures. The picker still works without persistence.
+		}
+	}
+
+	function isCategoryExpanded(category, state) {
+		// Categories are expanded by default.
+		return state[category] !== false;
+	}
+
+	function setCategoryExpanded(category, expanded, state) {
+		state[category] = expanded;
+		saveCategoryState(state);
+	}
+	/* ─────────────── hide "no changes" / diff badges ────────────── */
+	function hideOccluders() {
+		document.querySelectorAll('span').forEach((el) => {
+			if (el.childElementCount !== 0) return;
+			if (el.textContent.trim() !== CONFIG.noChangesText) return;
+			if (!CONFIG.noChangesClassHints.every((c) => el.classList.contains(c))) return;
+			el.classList.add(HIDDEN_CLASS);
+		});
+		document.querySelectorAll(CONFIG.diffButton).forEach((el) => {
+			el.classList.add(HIDDEN_CLASS);
+		});
+	}
+	/* ─────────────────────── streaming detection ────────────────── */
+	function isStreaming() {
+		return !!document.querySelector(CONFIG.stopButton);
+	}
+
+	function applyStreamingState() {
+		if (!quickBtn || !quickBtn.isConnected) return;
+		const streaming = isStreaming();
+		if (streaming) {
+			quickBtn.setAttribute('aria-disabled', 'true');
+			quickBtn.setAttribute('data-streaming', '1');
+			quickBtn.classList.add(...DISABLED_CLASSES);
+			quickBtn.title = CONFIG.streamingHint;
+			if (pickerState) dismissPicker();
+		} else if (quickBtn.getAttribute('data-streaming') === '1') {
+			quickBtn.removeAttribute('aria-disabled');
+			quickBtn.removeAttribute('data-streaming');
+			quickBtn.classList.remove(...DISABLED_CLASSES);
+			quickBtn.removeAttribute('title');
+		}
+	}
+	/* ─────────────────────── mutual exclusion ───────────────────── */
+	function closeSourceIfOpen() {
+		const src = document.querySelector(CONFIG.sourceButton);
+		if (!src) return;
+		if (
+			src.getAttribute('aria-expanded') !== 'true' &&
+			src.getAttribute('data-state') !== 'open'
+		) {
+			return;
+		}
+		document.dispatchEvent(new KeyboardEvent('keydown', {
+			key: 'Escape',
+			code: 'Escape',
+			keyCode: 27,
+			which: 27,
+			bubbles: true,
+			cancelable: true,
+		}));
+	}
+	/* ─────────────────── icon factory helpers ───────────────────── */
+	function makeIcon(name) {
+		if (!name || !ICONS[name]) {
+			const span = document.createElement('span');
+			span.className = 'size-5 flex-none';
+			return span;
+		}
+		const tpl = document.createElement('template');
+		tpl.innerHTML = `
+      <svg xmlns="http://www.w3.org/2000/svg"
+           width="1.5em"
+           height="1.5em"
+           viewBox="0 0 24 24"
+           fill="none"
+           stroke="currentColor"
+           stroke-width="1.5"
+           stroke-linecap="round"
+           stroke-linejoin="round"
+           class="text-text-secondary size-5 flex-none"
+           aria-hidden="true">${ICONS[name]}</svg>
+    `;
+		return tpl.content.firstElementChild;
+	}
+
+	function makeChevron() {
+		const tpl = document.createElement('template');
+		tpl.innerHTML = `
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.75"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        class="size-3.5 flex-none transition-transform duration-150"
+        aria-hidden="true">
+        <path d="m9 18 6-6-6-6"/>
+      </svg>
+    `;
+		return tpl.content.firstElementChild;
+	}
+	/* ─────────────── picker row builders (helpers) ──────────────── */
+	function buildItem(item, idx) {
+		const btn = document.createElement('button');
+		btn.type = 'button';
+		btn.setAttribute('role', 'option');
+		btn.setAttribute('aria-selected', 'false');
+		btn.dataset.promptIndex = String(idx);
+		btn.className =
+			'group flex w-full items-center gap-3 px-3 py-2.5 text-left ' +
+			'hover:bg-surface-tertiary focus:bg-surface-tertiary ' +
+			'focus-visible:outline-none transition-colors';
+		btn.appendChild(makeIcon(item.icon));
+		const textCol = document.createElement('div');
+		textCol.className =
+			'flex min-w-0 flex-1 flex-col gap-0.5';
+		const label = document.createElement('span');
+		label.className =
+			'text-sm font-medium text-text-primary leading-tight';
+		label.textContent = item.label;
+		textCol.appendChild(label);
+		if (item.description && item.description !== item.label) {
+			const desc = document.createElement('span');
+			desc.className = 'text-xs text-text-tertiary';
+			desc.style.display = '-webkit-box';
+			desc.style.webkitLineClamp = '2';
+			desc.style.webkitBoxOrient = 'vertical';
+			desc.style.overflow = 'hidden';
+			desc.textContent = item.description;
+			textCol.appendChild(desc);
+		}
+		btn.appendChild(textCol);
+		return btn;
+	}
+
+	function buildCategorySection(
+		category,
+		items,
+		sticky,
+		categoryState,
+		promptIndexMap
+	) {
+		const section = document.createElement('div');
+		section.setAttribute('role', 'group');
+		section.setAttribute('aria-label', category);
+		const categoryId =
+			`arena-quickchat-category-${Math.random().toString(36).slice(2, 10)}`;
+		const contentId =
+			`${categoryId}-content`;
+		const header = document.createElement('button');
+		header.type = 'button';
+		header.id = categoryId;
+		header.setAttribute('aria-expanded', 'true');
+		header.setAttribute('aria-controls', contentId);
+		header.className =
+			'group flex w-full items-center gap-2 px-3 py-2 text-left ' +
+			'text-[11px] font-medium uppercase tracking-wide ' +
+			'text-text-tertiary bg-surface-primary ' +
+			'hover:bg-surface-tertiary ' +
+			'focus-visible:outline-none transition-colors';
+		if (sticky) {
+			header.style.position = 'sticky';
+			header.style.top = '0';
+			header.style.zIndex = '1';
+		}
+		const chevron = makeChevron();
+		const label = document.createElement('span');
+		label.className = 'min-w-0 flex-1';
+		label.textContent = category;
+		
+		//const count = document.createElement('span');
+		//count.className = 'text-[10px] font-normal normal-case tracking-normal text-text-muted';
+		//count.textContent = String(items.length);
+		//header.append(chevron, label, count);
+		header.append(chevron, label);
+		const content = document.createElement('div');
+		content.id = contentId;
+		content.setAttribute('role', 'presentation');
+		const expanded = isCategoryExpanded(category, categoryState);
+
+		function applyExpandedState(nextExpanded) {
+			header.setAttribute(
+				'aria-expanded',
+				String(nextExpanded)
+			);
+			content.hidden = !nextExpanded;
+			chevron.style.transform = nextExpanded ?
+				'rotate(90deg)' :
+				'rotate(0deg)';
+		}
+		header.addEventListener('click', () => {
+			const nextExpanded =
+				header.getAttribute('aria-expanded') !== 'true';
+			setCategoryExpanded(
+				category,
+				nextExpanded,
+				categoryState
+			);
+			applyExpandedState(nextExpanded);
+		});
+		items.forEach(({
+			item,
+			idx
+		}) => {
+			const btn = buildItem(item, idx);
+			promptIndexMap.set(idx, btn);
+			content.appendChild(btn);
+		});
+		section.append(header, content);
+		applyExpandedState(expanded);
+		return section;
+	}
+
+	function buildCategoryRow(category, sticky) {
+		const el = document.createElement('div');
+		el.className =
+			'text-[11px] font-medium uppercase tracking-wide text-text-tertiary ' +
+			'bg-surface-primary px-3 pt-2 pb-1';
+		if (sticky) {
+			el.style.position = 'sticky';
+			el.style.top = '0';
+			el.style.zIndex = '1';
+		}
+		el.textContent = category;
+		return el;
+	}
+	/* ─────────────────────── global styles ──────────────────────── */
+	const styleEl = document.createElement('style');
+	styleEl.textContent = `
+    .${HIDDEN_CLASS} {
+      display: none !important;
     }
-    const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
-  }
+  `;
+	document.head.appendChild(styleEl);
+	/* ═══════════════════════════════════════════════════════════════ *
+	 *  showPromptPicker(options) — ported from TS                   *
+	 * ═══════════════════════════════════════════════════════════════ */
+	function showPromptPicker(options = {}) {
+		const {
+			mountTo = document.body,
+				title = 'Insert prompt',
+				maxListHeight = 320,
+				groupByCategory = true,
+				stickyCategories = false,
+		} = options;
+		const panel = document.createElement('div');
+		panel.tabIndex = -1;
+		panel.setAttribute('role', 'dialog');
+		panel.setAttribute('aria-label', title);
+		panel.className =
+			'border-border-medium bg-surface-secondary w-full rounded-md ' +
+			'border outline-none rounded-t-none shadow-none';
+		const header = document.createElement('div');
+		header.className =
+			'flex items-center justify-between px-3 py-2.5';
+		const titleEl = document.createElement('span');
+		titleEl.className =
+			'body-sm font-book text-text-primary leading-4';
+		titleEl.textContent = title;
+		const headerRight = document.createElement('div');
+		headerRight.className =
+			'text-text-muted flex items-center gap-1';
+		const kbd = document.createElement('kbd');
+		kbd.className =
+			'mono-caption hidden leading-none sm:inline';
+		kbd.textContent = 'Esc';
+		const closeBtn = document.createElement('button');
+		closeBtn.type = 'button';
+		closeBtn.setAttribute(
+			'aria-label',
+			'Close prompt picker'
+		);
+		closeBtn.className =
+			'inline-flex items-center justify-center gap-2 whitespace-nowrap ' +
+			'rounded-[4px] text-sm font-normal hover:bg-surface-tertiary ' +
+			'hover:text-text-primary size-5 transition-colors ' +
+			'focus-visible:outline-none focus-visible:ring-2 ' +
+			'focus-visible:ring-interactive-active';
+		closeBtn.innerHTML = `
+      <svg
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true">
+        <path d="M6.75827 17.2426L12.0009 12M17.2435 6.75736L12.0009 12M12.0009 12L6.75827 6.75736M12.0009 12L17.2435 17.2426"/>
+      </svg>
+    `;
+		headerRight.append(kbd, closeBtn);
+		header.append(titleEl, headerRight);
+		const list = document.createElement('div');
+		list.setAttribute('role', 'listbox');
+		list.setAttribute('aria-label', title);
+		list.style.maxHeight = `${maxListHeight}px`;
+		list.style.minHeight = `${maxListHeight}px`;
 
-  const CODING_SESSION_SELECTOR = '[aria-label="Coding session repository and branch"]';
-  function isCodingSessionActive() {
-    return isVisible(document.querySelector(CODING_SESSION_SELECTOR));
-  }
+		list.className =
+			'border-border-faint bg-surface-primary mx-3 mb-3 ' +
+			'overflow-y-auto overscroll-contain rounded-md border ' +
+			'[scrollbar-width:thin]';
+		const categoryState = loadCategoryState();
+		const promptIndexMap = new Map();
+		if (groupByCategory) {
+			const categories = new Map();
+			PROMPTS.forEach((item, idx) => {
+				const category = item.category || 'General';
+				if (!categories.has(category)) {
+					categories.set(category, []);
+				}
+				categories.get(category).push({
+					item,
+					idx,
+				});
+			});
+			let categoryIndex = 0;
+			categories.forEach((items, category) => {
+				const section = buildCategorySection(
+					category,
+					items,
+					stickyCategories,
+					categoryState,
+					promptIndexMap
+				);
+				if (categoryIndex > 0) {
+					section.classList.add(
+						'border-t',
+						'border-border-faint'
+					);
+				}
+				list.appendChild(section);
+				categoryIndex += 1;
+			});
+		} else {
+			PROMPTS.forEach((item, idx) => {
+				const btn = buildItem(item, idx);
+				promptIndexMap.set(idx, btn);
+				list.appendChild(btn);
+			});
+		}
+		panel.append(header, list);
+		mountTo.appendChild(panel);
+		panel.focus({
+			preventScroll: true,
+		});
+		const buttons = Array.from(
+			list.querySelectorAll(
+				'button[data-prompt-index]'
+			)
+		);
+		return new Promise((resolve) => {
+			const cleanup = () => {
+				document.removeEventListener(
+					'keydown',
+					onKeyDown,
+					true
+				);
+				closeBtn.removeEventListener(
+					'click',
+					onClose
+				);
+				buttons.forEach((b) => {
+					b.removeEventListener(
+						'click',
+						onSelect
+					);
+				});
+				panel.removeEventListener(
+					'click',
+					onBackdrop
+				);
+				panel.remove();
+			};
+			const finish = (item, dismissedBy) => {
+				cleanup();
+				resolve({
+					item,
+					dismissedBy,
+				});
+			};
+			const onSelect = (e) => {
+				const btn = e.currentTarget;
+				const idx = Number(
+					btn.dataset.promptIndex
+				);
+				const item = PROMPTS[idx];
+				if (item) {
+					finish(item, 'selection');
+				}
+			};
+			const onClose = () => {
+				finish(null, 'close-button');
+			};
+			const onBackdrop = (e) => {
+				if (!panel.contains(e.target)) {
+					finish(null, 'backdrop');
+				}
+			};
+			const onKeyDown = (e) => {
+				if (e.key === 'Escape') {
+					e.preventDefault();
+					e.stopPropagation();
+					finish(null, 'escape');
+					return;
+				}
+				if (
+					e.key === 'ArrowDown' ||
+					e.key === 'ArrowUp'
+				) {
+					const idx = buttons.indexOf(
+						document.activeElement
+					);
+					if (idx !== -1) {
+						e.preventDefault();
+						const dir =
+							e.key === 'ArrowDown' ?
+							1 :
+							-1;
+						let nextIndex = idx + dir;
+						// Skip collapsed category items.
+						while (
+							nextIndex >= 0 &&
+							nextIndex < buttons.length
+						) {
+							const nextButton =
+								buttons[nextIndex];
+							const section =
+								nextButton.closest(
+									'[role="group"]'
+								);
+							if (
+								!section ||
+								!section.querySelector(
+									'[aria-expanded="false"]'
+								)
+							) {
+								break;
+							}
+							nextIndex += dir;
+						}
+						if (nextIndex < 0) {
+							nextIndex = buttons.length - 1;
+						} else if (
+							nextIndex >= buttons.length
+						) {
+							nextIndex = 0;
+						}
+						buttons[nextIndex]?.focus();
+					}
+				}
+			};
+			buttons.forEach((b) => {
+				b.addEventListener(
+					'click',
+					onSelect
+				);
+			});
+			closeBtn.addEventListener(
+				'click',
+				onClose
+			);
+			document.addEventListener(
+				'keydown',
+				onKeyDown,
+				true
+			);
+			panel.addEventListener(
+				'click',
+				onBackdrop
+			);
+		});
+	}
+	/* ───────────────── picker: open / close / dismiss ───────────── */
+	async function openPicker(overrides = {}) {
+		if (pickerState) return;
+		const container =
+			document.querySelector(
+				CONFIG.pickerContainer
+			);
+		if (!container) {
+			return log(
+				'picker container not found'
+			);
+		}
+		closeSourceIfOpen();
+		// Hide the chat panel in place, drop the picker host as its next sibling.
+		container.classList.add(
+			HIDDEN_CLASS
+		);
+		const host =
+			document.createElement('div');
+		host.id =
+			'quickchat-picker-host';
+		container.parentElement.insertBefore(
+			host,
+			container.nextSibling
+		);
+		pickerState = {
+			container,
+			host,
+		};
+		quickBtn?.setAttribute(
+			'aria-expanded',
+			'true'
+		);
+		quickBtn?.setAttribute(
+			'data-state',
+			'open'
+		);
+		let result = null;
+		try {
+			result = await showPromptPicker({
+				mountTo: host,
+				...PICKER_OPTIONS,
+				...overrides,
+			});
+		} finally {
+			closePicker();
+			if (
+				result &&
+				result.item &&
+				result.dismissedBy === 'selection'
+			) {
+				sendMessage(
+					result.item.prompt ??
+					result.item.label
+				);
+			}
+		}
+	}
 
-  function isChatMode() {
-    const modeBtn = document.querySelector('button[aria-label="Mode"]');
-    if (!modeBtn) return false;
-    const p = modeBtn.querySelector('span > p, p');
-    return !!p && p.textContent.trim().toLowerCase() === 'chat';
-  }
+	function dismissPicker() {
+		if (!pickerState) return;
+		document.dispatchEvent(
+			new KeyboardEvent(
+				'keydown', {
+					key: 'Escape',
+					code: 'Escape',
+					keyCode: 27,
+					which: 27,
+					bubbles: true,
+					cancelable: true,
+				}
+			)
+		);
+	}
 
-  /* ============================================================
-   *  3. Auto scroll-to-bottom (Agent mode only)
-   * ============================================================ */
+	function closePicker() {
+		if (!pickerState) return;
+		const {
+			container,
+			host,
+		} = pickerState;
+		if (host.parentElement) {
+			host.remove();
+		}
+		if (container.isConnected) {
+			container.classList.remove(
+				HIDDEN_CLASS
+			);
+		}
+		pickerState = null;
+		quickBtn?.setAttribute(
+			'aria-expanded',
+			'false'
+		);
+		quickBtn?.setAttribute(
+			'data-state',
+			'closed'
+		);
+		log('picker closed');
+	}
+	/* ──────────────── editor write (ProseMirror-safe) ───────────── */
+	function setEditorText(editor, text) {
+		editor.focus();
+		const sel =
+			window.getSelection();
+		const range =
+			document.createRange();
+		range.selectNodeContents(editor);
+		sel.removeAllRanges();
+		sel.addRange(range);
+		const ok =
+			document.execCommand(
+				'insertText',
+				false,
+				text
+			);
+		if (
+			ok &&
+			editor.textContent.includes(text)
+		) {
+			return;
+		}
+		editor.textContent = '';
+		const p =
+			document.createElement('p');
+		p.setAttribute(
+			'dir',
+			'auto'
+		);
+		p.textContent = text;
+		editor.appendChild(p);
+		const r =
+			document.createRange();
+		r.selectNodeContents(editor);
+		r.collapse(false);
+		sel.removeAllRanges();
+		sel.addRange(r);
+		editor.dispatchEvent(
+			new InputEvent(
+				'beforeinput', {
+					bubbles: true,
+					inputType: 'insertText',
+					data: text,
+				}
+			)
+		);
+		editor.dispatchEvent(
+			new InputEvent(
+				'input', {
+					bubbles: true,
+					inputType: 'insertText',
+					data: text,
+				}
+			)
+		);
+	}
+	/* ───────────────────────────── send ─────────────────────────── */
+	async function sendMessage(text) {
+		if (isStreaming()) {
+			return log(
+				'agent is responding; send aborted'
+			);
+		}
+		const editor =
+			document.querySelector(
+				CONFIG.input
+			);
+		if (!editor) {
+			return log(
+				'editor not found'
+			);
+		}
+		setEditorText(
+			editor,
+			text
+		);
+		await new Promise((r) =>
+			setTimeout(r, 80)
+		);
+		if (isStreaming()) {
+			return log(
+				'agent started responding; send aborted'
+			);
+		}
+		const btn =
+			document.querySelector(
+				CONFIG.sendButton
+			);
+		if (
+			btn &&
+			!btn.disabled &&
+			btn.getAttribute(
+				'aria-disabled'
+			) !== 'true'
+		) {
+			btn.click();
+			return;
+		}
+		editor.dispatchEvent(
+			new KeyboardEvent(
+				'keydown', {
+					key: 'Enter',
+					code: 'Enter',
+					keyCode: 13,
+					which: 13,
+					bubbles: true,
+					cancelable: true,
+				}
+			)
+		);
+	}
+	/* ───────────────────── quick chat trigger ───────────────────── */
+	function buildQuickButton(source) {
+		const btn =
+			source.cloneNode(true);
+		btn.setAttribute(
+			'aria-label',
+			CONFIG.label
+		);
+		btn.setAttribute(
+			'aria-expanded',
+			'false'
+		);
+		btn.setAttribute(
+			'data-state',
+			'closed'
+		);
+		btn.removeAttribute(
+			'aria-controls'
+		);
+		const span =
+			btn.querySelector('span');
+		if (span) {
+			const tpl =
+				document.createElement(
+					'template'
+				);
+			tpl.innerHTML = `
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="1.5em"
+          height="1.5em"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          class="size-4 flex-none"
+          aria-hidden="true">${QUICK_CHAT_ICON}</svg>
+      `;
+			span.replaceChildren(
+				tpl.content.firstElementChild
+			);
+		}
+		return btn;
+	}
 
-  const SCROLL_BTN_SELECTOR   = 'button[aria-label="Scroll to bottom"]';
-  const CLICK_COOLDOWN_MS     = 10_000;
-  const SCROLL_SUPPRESSION_MS = 30_000;
-  const TOUCH_WINDOW_MS       = 2_000;
+	/**
+ * Encode a prompt into UTF-8 Base64.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
 
-  let lastClickAt         = 0;
-  let lastUserScrollAt    = 0;
-  let lastTouchActivityAt = 0;
-
-  function markTouch() { lastTouchActivityAt = Date.now(); }
-  ['touchstart', 'touchmove', 'touchend'].forEach(ev =>
-    window.addEventListener(ev, markTouch, { passive: true, capture: true }));
-
-  window.addEventListener('scroll', () => {
-    if (Date.now() - lastTouchActivityAt < TOUCH_WINDOW_MS) {
-      lastUserScrollAt = Date.now();
+function encodePrompt(text) {
+    if (typeof text !== "string") {
+        throw new TypeError("Prompt must be a string.");
     }
-  }, { passive: true, capture: true });
 
-  function maybeClickScrollToBottom() {
-    if (isChatMode()) return;
-    if (isCodingSessionActive()) return;
-    const now = Date.now();
-    if (now - lastClickAt < CLICK_COOLDOWN_MS) return;
-    if (now - lastUserScrollAt < SCROLL_SUPPRESSION_MS) return;
+    const bytes = new TextEncoder().encode(text);
 
-    // React only mounts the wrapper when the button should be shown, so
-    // presence in the DOM is the visibility signal — no isVisible/isOccluded.
-    const btn = document.querySelector(SCROLL_BTN_SELECTOR);
-    if (!btn || btn.disabled) return;
+    let binary = "";
 
-    btn.click();
-    lastClickAt = Date.now();
-  }
-
-  setInterval(() => { if (!document.hidden) maybeClickScrollToBottom(); }, 1000);
-
-  // Fire the click the instant the button is mounted, instead of waiting up
-  // to 1s for the next poll. Still subject to the 30s suppression window.
-  new MutationObserver(mutations => {
-    for (const m of mutations) {
-      for (const node of m.addedNodes) {
-        if (node.nodeType !== 1) continue;
-        if (node.matches?.(SCROLL_BTN_SELECTOR) ||
-            node.querySelector?.(SCROLL_BTN_SELECTOR)) {
-          maybeClickScrollToBottom();
-          return;
-        }
-      }
+    for (const byte of bytes) {
+        binary += String.fromCharCode(byte);
     }
-  }).observe(document.body, { childList: true, subtree: true });
 
-  /* ============================================================
-   *  4. Quick-chat button replacing Model selector (Agent mode only)
-   * ============================================================ */
+    return btoa(binary);
+}
 
-  const QUICK_CHAT_ITEMS = [
-    { label: 'Next Step', text: 'Continue, with the next unfinished step.' },
-    { label: 'Next Phase', text: 'Continue and begin with the next phase.' },
-    { label: 'What is the Next Step?', text: 'Read the design specification, roadmap, and the repository commits to determine the next logical step, that is not complete or has a issue/bug that makes it not function as intended, and needs fixed asap.' },
-    { label: 'Optimize Feature', text: 'Check to see if the feature/code you are currently working on could be optimized, or improved' },
-  ];
+/**
+ * Decode a UTF-8 Base64 prompt.
+ *
+ * @param {string} encoded
+ * @returns {string}
+ */
 
-  const QUICKCHAT_BTN_CLASS = 'inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ring-offset-2 focus-visible:ring-offset-surface-primary disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 active:bg-interactive-cta-active rounded-[4px] font-normal touch-hitbox text-interactive-active hover:bg-surface-raised border bg-transparent size-8 border-transparent';
-
-  const QUICKCHAT_BTN_SVG = '<svg width="1.5em" height="1.5em" viewBox="0 0 24 24" stroke-width="1.5" fill="none" xmlns="http://www.w3.org/2000/svg" color="currentColor" class="size-4" aria-hidden="true"><path d="M3 12L21 12M21 12L12.5 3.5M21 12L12.5 20.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"></path></svg>';
-
-  function createQuickChatButton() {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = QUICKCHAT_BTN_CLASS;
-    btn.setAttribute('aria-label', 'Quick chat');
-    btn.setAttribute('data-quickchat-replacement', '');
-    btn.innerHTML = QUICKCHAT_BTN_SVG;
-    btn.addEventListener('click', handleQuickChatClick);
-    return btn;
-  }
-
-  function handleQuickChatClick(e) {
-    e.preventDefault();
-    e.stopPropagation();
-    if (isChatMode() || isCodingSessionActive()) return;
-    if (document.querySelector('[data-quickchat-menu]')) {
-      closeQuickChatMenu();
-      return;
+function decodePrompt(encoded) {
+    if (typeof encoded !== "string") {
+        throw new TypeError("Encoded prompt must be a string.");
     }
-    openQuickChatMenu(e.currentTarget);
-  }
 
-  function openQuickChatMenu(anchorBtn) {
-    closeQuickChatMenu();
-    const rect = anchorBtn.getBoundingClientRect();
-
-    const menuWidth = Math.min(300, window.innerWidth - 16);
-    const left      = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8));
-    const bottom    = Math.max(8, window.innerHeight - rect.top + 8);
-    const maxHeight = Math.max(120, rect.top - 16);
-
-    const menu = document.createElement('div');
-    menu.setAttribute('role', 'menu');
-    menu.setAttribute('data-quickchat-menu', '');
-    Object.assign(menu.style, {
-      position: 'fixed',
-      bottom: `${bottom}px`,
-      left: `${left}px`,
-      width: `${menuWidth}px`,
-      maxHeight: `${maxHeight}px`,
-      overflowY: 'auto',
-      zIndex: '2147483647',
-      background: 'var(--color-surface-primary, #ffffff)',
-      border: '1px solid rgba(0,0,0,0.12)',
-      borderRadius: '10px',
-      boxShadow: '0 10px 30px rgba(0,0,0,0.18)',
-      padding: '4px',
-      display: 'flex',
-      flexDirection: 'column',
-      gap: '2px',
-      fontFamily: '-apple-system, system-ui, sans-serif',
-    });
-
-    QUICK_CHAT_ITEMS.forEach(item => {
-      const menuItem = document.createElement('button');
-      menuItem.type = 'button';
-      menuItem.setAttribute('role', 'menuitem');
-      menuItem.textContent = item.label;
-      Object.assign(menuItem.style, {
-        display: 'block',
-        width: '100%',
-        textAlign: 'left',
-        padding: '10px 12px',
-        background: 'transparent',
-        border: 'none',
-        borderRadius: '6px',
-        fontSize: '14px',
-        color: 'inherit',
-        cursor: 'pointer',
-        lineHeight: '1.35',
-        whiteSpace: 'normal',
-      });
-      menuItem.addEventListener('click', ev => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        closeQuickChatMenu();
-        sendQuickChatMessage(item.text);
-      });
-      menu.appendChild(menuItem);
-    });
-
-    document.body.appendChild(menu);
-
-    setTimeout(() => {
-      document.addEventListener('pointerdown', handleOutside, true);
-      document.addEventListener('keydown', handleEsc, true);
-    }, 0);
-
-    function handleOutside(ev) {
-      if (!menu.contains(ev.target) && ev.target !== anchorBtn) closeQuickChatMenu();
-    }
-    function handleEsc(ev) {
-      if (ev.key === 'Escape') closeQuickChatMenu();
-    }
-    menu._cleanup = () => {
-      document.removeEventListener('pointerdown', handleOutside, true);
-      document.removeEventListener('keydown', handleEsc, true);
-    };
-  }
-
-  function closeQuickChatMenu() {
-    const menu = document.querySelector('[data-quickchat-menu]');
-    if (menu) {
-      if (menu._cleanup) menu._cleanup();
-      menu.remove();
-    }
-  }
-
-  function findComposer() {
-    const candidates = document.querySelectorAll(
-      'textarea:not([disabled]), [contenteditable="true"], [role="textbox"]'
+    const binary = atob(encoded);
+    const bytes = Uint8Array.from(
+        binary,
+        character => character.charCodeAt(0)
     );
-    for (const el of candidates) {
-      const r = el.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) return el;
-    }
-    return candidates[0] || null;
-  }
 
-  function sendQuickChatMessage(text) {
-    const composer = findComposer();
-    if (!composer) {
-      console.warn('[quickchat] composer not found');
-      return;
-    }
-    composer.focus();
+    return new TextDecoder().decode(bytes);
+}
 
-    if (composer.tagName === 'TEXTAREA' || composer.tagName === 'INPUT') {
-      const proto = composer.tagName === 'TEXTAREA' ? HTMLTextAreaElement : HTMLInputElement;
-      const setter = Object.getOwnPropertyDescriptor(proto.prototype, 'value').set;
-      setter.call(composer, text);
-      composer.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, inputType: 'insertText', data: text }));
-      composer.dispatchEvent(new InputEvent('input',       { bubbles: true, inputType: 'insertText', data: text }));
-    } else {
-      const sel = window.getSelection();
-      const range = document.createRange();
-      range.selectNodeContents(composer);
-      sel.removeAllRanges();
-      sel.addRange(range);
-      const ok = document.execCommand('insertText', false, text);
-      if (!ok) {
-        composer.textContent = text;
-        composer.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
-      }
-    }
 
-    setTimeout(() => {
-      const sendBtn = document.querySelector(
-        'button[data-perf-target="send"]:not([disabled]):not([data-quickchat-replacement]), ' +
-        'button[aria-label="Send message"]:not([disabled]):not([data-quickchat-replacement])'
-      );
-      if (sendBtn && !sendBtn.disabled) {
-        sendBtn.click();
-      } else {
-        composer.dispatchEvent(new KeyboardEvent('keydown', {
-          key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true,
-        }));
-      }
-    }, 100);
-  }
 
-  // A Model button is any tooltip-trigger that isn't the Mode button and has a
-  // direct-child truncated span. Text content is intentionally ignored so the
-  // match survives the label changing from "Model" to a selected model's name.
-  function isModelButton(btn) {
-    if (!btn || btn.tagName !== 'BUTTON') return false;
-    if (btn.getAttribute('data-slot') !== 'tooltip-trigger') return false;
-    if (btn.getAttribute('aria-label') === 'Mode') return false;
-    return !!btn.querySelector(':scope > span.truncate');
-  }
+	/* ────────────────────────── mount ───────────────────────────── */
+	function findDisabledButton() {
+		return [
+			...document.querySelectorAll(
+				CONFIG.disabledButton
+			),
+		].find((b) =>
+			b.textContent
+			.trim()
+			.startsWith(
+				CONFIG.disabledTextHint
+			)
+		);
+	}
 
-  function processModelButtons() {
-    const shouldDeactivate = isChatMode() || isCodingSessionActive();
-
-    // 1. Drop replacements if we're deactivating or the anchor is gone
-    document.querySelectorAll('[data-quickchat-replacement]').forEach(rep => {
-      if (shouldDeactivate || !rep._anchor || !rep._anchor.isConnected) rep.remove();
-    });
-
-    // 2. Restore original Model buttons if deactivating
-    if (shouldDeactivate) {
-      document.querySelectorAll('button[data-quickchat-hidden]').forEach(btn => {
-        btn.removeAttribute('data-quickchat-hidden');
-        btn.style.removeProperty('display');
-      });
-      return;
-    }
-
-    // 3. Agent mode: ensure replacements exist for hidden buttons
-    document.querySelectorAll('button[data-quickchat-hidden]').forEach(btn => {
-      if (!btn.isConnected) return;
-      const next = btn.nextElementSibling;
-      if (next && next.hasAttribute('data-quickchat-replacement')) return;
-      const replacement = createQuickChatButton();
-      replacement._anchor = btn;
-      btn.parentNode?.insertBefore(replacement, btn.nextSibling);
-    });
-
-    // 4. Hide any new Model buttons and inject replacement
-    document.querySelectorAll('button[data-slot="tooltip-trigger"]').forEach(btn => {
-      if (!isModelButton(btn)) return;
-      if (btn.hasAttribute('data-quickchat-hidden')) return;
-      const r = btn.getBoundingClientRect();
-      if (r.width === 0 && r.height === 0) return;
-      btn.setAttribute('data-quickchat-hidden', '');
-      btn.style.setProperty('display', 'none', 'important');
-      const replacement = createQuickChatButton();
-      replacement._anchor = btn;
-      btn.parentNode?.insertBefore(replacement, btn.nextSibling);
-    });
-  }
-
-  let scheduled = false;
-  function scheduleProcessModelButtons() {
-    if (scheduled) return;
-    scheduled = true;
-    requestAnimationFrame(() => {
-      scheduled = false;
-      processModelButtons();
-    });
-  }
-
-  new MutationObserver(mutations => {
-    for (const m of mutations) {
-      if (m.type === 'characterData') {
-        const parent = m.target.parentElement;
-        if (parent?.closest?.('button[aria-label="Mode"]')) {
-          scheduleProcessModelButtons();
-          return;
-        }
-      } else {
-        scheduleProcessModelButtons();
-        return;
-      }
-    }
-  }).observe(document.body, { childList: true, subtree: true, characterData: true });
-
-  scheduleProcessModelButtons();
+	function mount() {
+		hideOccluders();
+		const source =
+			document.querySelector(
+				CONFIG.sourceButton
+			);
+		const disabled =
+			findDisabledButton();
+		if (!source || !disabled) {
+			return;
+		}
+		disabled.classList.add(
+			HIDDEN_CLASS
+		);
+		if (!quickBtn) {
+			quickBtn =
+				buildQuickButton(
+					source
+				);
+			quickBtn.addEventListener(
+				'click',
+				(e) => {
+					e.stopPropagation();
+					if (isStreaming()) {
+						return;
+					}
+					if (pickerState) {
+						dismissPicker();
+					} else {
+						openPicker();
+					}
+				}
+			);
+		}
+		if (
+			!quickBtn.isConnected ||
+			!disabled.parentElement.contains(
+				quickBtn
+			)
+		) {
+			disabled.parentElement.insertBefore(
+				quickBtn,
+				disabled.nextSibling
+			);
+		}
+		applyStreamingState();
+	}
+	/* ───────────────────── global listeners ─────────────────────── */
+	document.addEventListener(
+		'keydown',
+		(e) => {
+			if (
+				e.key === 'Escape' &&
+				pickerState
+			) {
+				closePicker();
+			}
+		}
+	);
+	new MutationObserver(() => {
+		if (
+			pickerState &&
+			!pickerState.container.isConnected
+		) {
+			pickerState = null;
+			log(
+				'picker container gone — state cleared'
+			);
+		}
+	}).observe(
+		document.body, {
+			childList: true,
+			subtree: true,
+		}
+	);
+	/* ─────────────────── SPA re-mount loop ──────────────────────── */
+	let scheduled = false;
+	new MutationObserver(() => {
+		if (scheduled) {
+			return;
+		}
+		scheduled = true;
+		requestAnimationFrame(() => {
+			scheduled = false;
+			mount();
+			applyStreamingState();
+		});
+	}).observe(
+		document.body, {
+			childList: true,
+			subtree: true,
+			attributes: true,
+			attributeFilter: [
+				'aria-label',
+				'data-perf-target',
+				'aria-disabled',
+			],
+		}
+	);
+	setInterval(() => {
+		mount();
+		applyStreamingState();
+	}, 250);
+	mount();
 })();
