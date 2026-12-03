@@ -378,7 +378,7 @@
     label.textContent = item.label;
     textCol.appendChild(label);
 
-    if (item.text && item.text !== item.label) {
+    if (item.description && item.description !== item.label) {
       const desc = document.createElement('span');
       desc.className = 'text-xs text-text-tertiary';
       desc.style.display = '-webkit-box';
@@ -564,7 +564,7 @@
     } finally {
       closePicker();
       if (result && result.item && result.dismissedBy === 'selection') {
-        sendMessage(result.item.text ?? result.item.label);
+        sendMessage(result.item.prompt ?? result.item.label);
       }
     }
   }
