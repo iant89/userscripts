@@ -267,8 +267,12 @@ test('tree selection follows layout and scrolling and is hidden when appropriate
   await waitForBox(page, 'selectionbox', '#first', 6);
 
   await page.locator('#first').evaluate(node => node.remove());
-  await page.waitForFunction(() => document.querySelector('#web-inspector-host-v1').shadowRoot.querySelector('#selected-label').textContent === 'No element selected');
+  // The removal fallback selects the nearest remaining ancestor and strobes it
+  // red, replacing the green selection outline.
+  await page.waitForFunction(() => document.querySelector('#web-inspector-host-v1').shadowRoot.querySelector('#selected-label').textContent === 'body');
+  assert.equal((await inspectorState(page)).label, 'body');
   assert.equal((await inspectorState(page)).selectionDisplay, 'none');
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('#web-inspector-host-v1').shadowRoot.querySelector('.strobebox')).display === 'block');
 });
 
 test('picking inside open shadow roots and Source view exclude inspector overlays', async t => {
