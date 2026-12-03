@@ -77,6 +77,45 @@ node --check "Arena.ai | Pro.user.js"
 
 Tests cover persistence, Agent Mode configuration and submission, theme/drawer behavior, virtualization and Shiki restoration, thinking modes, Markdown/statistics, in-place Clear Chat, standalone HTML interactivity, and compact/hide composer controls.
 
+## Lucide Icon Scraper
+
+**Lucide Icon Scraper v1.0.0** scrapes [lucide.dev/icons](https://lucide.dev/icons/) for every icon, downloads each icon's SVG markup, and builds an exportable dictionary. It is a single self-contained userscript with no runtime dependencies.
+
+### Installation
+
+1. Install **Tampermonkey**, **Violentmonkey**, or **Greasemonkey** in your browser.
+2. Open [`Lucide Icon Scraper.user.js`](./Lucide%20Icon%20Scraper.user.js) and choose the userscript manager's install option (or create a new script and paste the file contents).
+3. Visit `https://lucide.dev/icons/`. The page is cleared as soon as the listing has been parsed and a workspace UI is mounted. The script can also be pasted directly into the console on any `lucide.dev` page.
+
+### What it does
+
+- Parses the icons listing for every icon link (`/icons/<name>`), deduplicating names and skipping non-icon pages such as `/icons/categories`.
+- Downloads each icon's SVG markup by fetching its detail page. If a page has no inline SVG, it falls back to the base64 markup embedded in the page's *Edit in studio* link.
+- Stores every icon in a dictionary (`icon name → full <svg> markup`) that can be exported.
+- Clears the document once the listing has been parsed and shows a live workspace UI: a progress bar, counts (total / parsed / failed / pending), elapsed time, rate, ETA, and storage usage, plus a detailed timestamped status log.
+- Persists to browser storage which icon files were parsed: a manifest of every icon with its status, URL, byte size, path count, attempts, and timestamps, plus the dictionary itself (chunked, with a size guard) and run state. Uses userscript GM storage when available and falls back to `localStorage`.
+
+### Controls
+
+- **Start** begins a run (automatically resumed on load if a previous run was interrupted, skipping icons already parsed).
+- **Pause / Resume**, **Cancel** (finishes in-flight requests), and **Restart** reset and re-run everything.
+- **Retry failures** re-fetches icons that failed, with a second attempt recorded per icon.
+- **Export JSON** downloads `lucide-icons-*.json` with `icons` (name → SVG markup) and `paths` (name → array of path `d` data). **Export JS** downloads an ES module (`lucideIcons` / `lucideIconPaths`). **Copy JSON** puts the dictionary on the clipboard.
+- **Clear storage** wipes the manifest, dictionary, and run state (settings are kept).
+- Concurrency, dictionary persistence, auto-resume, and failure retries are configurable in the UI.
+
+A programmatic API is exposed as `window.__lucideIconScraper` (aliased `window.LucideIconScraper`) with `start`, `pause`, `resume`, `cancel`, `retryFailures`, `restart`, `clearStorage`, `exportJSON`, `exportJS`, `copyJSON`, `buildPayload`, `whenDone`, `dictionary`, `manifest`, `state`, and `settings` for console control.
+
+### Development checks
+
+```sh
+npm install
+npm test
+node --check "Lucide Icon Scraper.user.js"
+```
+
+Tests cover listing harvesting (live DOM and fetched listing), SVG extraction (inline and studio-link fallback), progress and manifest persistence, failure recording and retry, localStorage fallback, exports, and storage clearing.
+
 ## License
 
 AGPL-3.0. See the userscript header and repository license terms.
