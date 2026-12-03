@@ -354,15 +354,17 @@
       .tree-row .hidden-indicator{color:var(--muted);margin-right:4px}
       [data-action="pick"]{touch-action:none}
       .pickmask{position:fixed;inset:0;z-index:2147483644;cursor:crosshair;touch-action:none;pointer-events:auto}
-      .pickbox,.selectionbox,.locatebox{position:fixed;display:none;pointer-events:none;box-sizing:border-box}
+      .pickbox,.selectionbox,.locatebox,.strobebox{position:fixed;display:none;pointer-events:none;box-sizing:border-box}
       .locatebox{z-index:2147483647;border:3px solid #ffcd70;border-radius:6px;background:#ffcd7026;box-shadow:0 0 0 4px #ffcd7040,0 0 26px 8px #ffcd7080;animation:wi-locate .55s ease-in-out infinite alternate}
       @keyframes wi-locate{from{opacity:1}to{opacity:.4}}
+      .strobebox{z-index:2147483647;border:3px solid #ff5252;border-radius:6px;background:#ff525226;box-shadow:0 0 0 4px #ff525240,0 0 26px 8px #ff525280;animation:wi-strobe .5s ease-in-out infinite alternate}
+      @keyframes wi-strobe{from{opacity:1}to{opacity:.2}}
       .wi.see-through{opacity:.5!important;transition:opacity .2s}
       .pickbox{z-index:2147483645;background:rgba(134,239,172,.38);outline:1px solid rgba(34,197,94,.65)}
       .selectionbox{z-index:2147483646;border:2px solid #31b954;border-radius:5px;animation:wi-selection-pulse 1.6s ease-in-out infinite}
       @keyframes wi-selection-pulse{0%,100%{border-color:#31b954;box-shadow:0 0 0 0 rgba(49,185,84,.45)}50%{border-color:#72e991;box-shadow:0 0 0 5px rgba(49,185,84,.16)}}
       @media(max-width:600px){.wi{min-width:280px;border-radius:10px}.treepane{width:39%;min-width:100px}.context{display:none}.toolbar{min-height:40px}.toolbar button{min-width:38px}.tabs{gap:2px}.tab{padding:5px 8px}.resrow{grid-template-columns:minmax(75px,1fr) minmax(65px,1fr)}}
-      @media(prefers-reduced-motion:reduce){.wi,.ghost{transition:none!important}.selectionbox{animation:none;box-shadow:0 0 0 2px rgba(49,185,84,.2)}.locatebox{animation:none}}
+      @media(prefers-reduced-motion:reduce){.wi,.ghost{transition:none!important}.selectionbox{animation:none;box-shadow:0 0 0 2px rgba(49,185,84,.2)}.locatebox{animation:none}.strobebox{animation:none}}
     `;
 
     root.innerHTML = `<style>${css}</style>
@@ -400,7 +402,7 @@
         </main>
         <div class="status"><span id="status-text" aria-live="polite">Ready</span><span class="right" id="status-right">No external requests</span></div>
         <div class="resize n" data-resize="n"></div><div class="resize s" data-resize="s"></div><div class="resize e" data-resize="e"></div><div class="resize w" data-resize="w"></div><div class="resize ne" data-resize="ne"></div><div class="resize nw" data-resize="nw"></div><div class="resize se" data-resize="se"></div><div class="resize sw" data-resize="sw"></div>
-      </div><div class="ghost"></div><div class="pickbox" aria-hidden="true"></div><div class="selectionbox" aria-hidden="true"></div><div class="locatebox" aria-hidden="true"></div>`;
+      </div><div class="ghost"></div><div class="pickbox" aria-hidden="true"></div><div class="selectionbox" aria-hidden="true"></div><div class="locatebox" aria-hidden="true"></div><div class="strobebox" aria-hidden="true"></div>`;
 
     const win = root.querySelector('.wi');
     const collapseButton = root.querySelector('[data-action="collapse"]');
@@ -408,6 +410,7 @@
     const pickHighlight = root.querySelector('.pickbox');
     const selectionHighlight = root.querySelector('.selectionbox');
     const locateHighlight = root.querySelector('.locatebox');
+    const strobeHighlight = root.querySelector('.strobebox');
     const toolbar = root.querySelector('#toolbar');
     const tree = root.querySelector('#tree');
     const details = root.querySelector('#details');
@@ -602,8 +605,13 @@
       if (!el || excluded(el)) return;
       if (el !== stateLocal.selected) stopLocate();
       stateLocal.selected = el;
+      // Remember the ancestor chain so a later removal can still find the
+      // closest ancestor that was not removed (a removed element has no
+      // parentElement left to walk up from).
+      const chain = [];
       let p = el.parentElement;
-      while (p && !excluded(p)) { stateLocal.expanded.add(p); p = p.parentElement; }
+      while (p) { chain.push(p); if (!excluded(p)) stateLocal.expanded.add(p); p = p.parentElement; }
+      stateLocal.selectedChain = chain;
       renderTree({ reveal: true }); revealSelectedRow(); renderDetails(); updateSelectionHighlight(); ensureHighlightLoop();
     }
     function revealSelectedRow() {
@@ -856,9 +864,52 @@
       send(executionWindow.MouseEvent, 'click');
       setStatus(`Clicked ${name}${scrolled ? ' (scrolled into view first)' : ''} at ${x},${y}`);
     }
+    // Removal fallback: when the selected element is removed from the page,
+    // walk up the DOM to the closest ancestor that is still connected, select
+    // it, and strobe it red for a few seconds before the normal selection
+    // outline takes over.
+    const STROBE_DURATION = 3000, STROBE_OUTSET = 4;
+    let strobeRun = 0, strobeFrame = 0;
+    function stopStrobe() {
+      strobeRun++; cancelAnimationFrame(strobeFrame); strobeFrame = 0;
+      strobeHighlight.style.display = 'none';
+    }
+    // The nearest ancestor that is still part of the document, or null when the
+    // element has no connected ancestor at all. A removed element usually has
+    // no parentElement left, so the chain captured at selection time is the
+    // fallback that makes the walk possible.
+    function nearestConnectedAncestor(el) {
+      let p = el.parentElement;
+      while (p) {
+        if (p.isConnected) return p;
+        p = p.parentElement;
+      }
+      for (const ancestor of stateLocal.selectedChain || []) {
+        if (ancestor.isConnected) return ancestor;
+      }
+      return null;
+    }
+    function strobeElement(el, removedName) {
+      stopLocate();
+      stopStrobe();
+      const run = strobeRun;
+      const ends = performance.now() + STROBE_DURATION;
+      const frame = () => {
+        if (run !== strobeRun) return;
+        if (!el.isConnected || performance.now() >= ends) return stopStrobe();
+        const r = el.getBoundingClientRect();
+        Object.assign(strobeHighlight.style, {
+          display: 'block', left: `${r.left - STROBE_OUTSET}px`, top: `${r.top - STROBE_OUTSET}px`,
+          width: `${r.width + STROBE_OUTSET * 2}px`, height: `${r.height + STROBE_OUTSET * 2}px`,
+        });
+        strobeFrame = requestAnimationFrame(frame);
+      };
+      frame();
+      setStatus(`${removedName} was removed from the page; selected the closest remaining ancestor`);
+    }
     function updateSelectionHighlight() {
-      // The locate flash replaces the selection outline while it runs.
-      if (win.classList.contains('closed') || locateHighlight.style.display === 'block') selectionHighlight.style.display = 'none';
+      // The locate flash or the removal strobe replaces the selection outline while it runs.
+      if (win.classList.contains('closed') || locateHighlight.style.display === 'block' || strobeHighlight.style.display === 'block') selectionHighlight.style.display = 'none';
       else positionHighlight(selectionHighlight, stateLocal.selected, SELECTION_OUTSET);
     }
     function updatePickHighlight() {
@@ -869,7 +920,10 @@
       stateLocal.highlightRaf = 0;
       if (stateLocal.picking) updatePickHighlight();
       if (stateLocal.selected && !stateLocal.selected.isConnected) {
-        stateLocal.selected = null; renderTree(); renderDetails();
+        const removedName = elementDescription(stateLocal.selected);
+        const fallback = nearestConnectedAncestor(stateLocal.selected);
+        if (fallback) { selectElement(fallback); strobeElement(fallback, removedName); }
+        else { stateLocal.selected = null; renderTree(); renderDetails(); }
       }
       updateSelectionHighlight();
       if (stateLocal.picking || (stateLocal.selected && !win.classList.contains('closed'))) ensureHighlightLoop();
@@ -2003,7 +2057,7 @@
 
     const api = {
       host, state, open:()=>setInspectorClosed(false),
-      destroy:()=>{safeSave();stopPicker();stopLocate();clearTimeout(stateLocal.pickClickTimer);clearTimeout(stateLocal.historyTimer);cancelAnimationFrame(stateLocal.highlightRaf);stateLocal.listeners.forEach(fn=>fn());for(const [name,fn] of Object.entries(originalConsole)){try{executionWindow.console[name]=fn}catch(_){}}if(options.saveEvent)document.dispatchEvent(new CustomEvent(options.saveEvent,{detail:'destroy'}));try{reopenButton.remove();host.remove();}catch(_){}},
+      destroy:()=>{safeSave();stopPicker();stopLocate();stopStrobe();clearTimeout(stateLocal.pickClickTimer);clearTimeout(stateLocal.historyTimer);cancelAnimationFrame(stateLocal.highlightRaf);stateLocal.listeners.forEach(fn=>fn());for(const [name,fn] of Object.entries(originalConsole)){try{executionWindow.console[name]=fn}catch(_){}}if(options.saveEvent)document.dispatchEvent(new CustomEvent(options.saveEvent,{detail:'destroy'}));try{reopenButton.remove();host.remove();}catch(_){}},
     };
     window[INSTANCE_KEY]=api;
     if(promoteLocal)safeSave(true);
