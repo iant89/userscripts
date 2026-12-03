@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Arena · Quick Chat
 // @namespace    https://arena.ai/
-// @version      2.2.0
-// @description  Replaces the disabled "Model" button with a Quick Chat button that opens the prompt picker in place of the chat panel.
+// @version      2.3.0
+// @description  Replaces the disabled "Model" button with a Quick Chat button that opens the prompt picker (and inline field form for $[Field] prompts) in place of the chat panel.
 // @match        https://arena.ai/agent/*
 // @run-at       document-idle
 // @grant        none
@@ -10,18 +10,107 @@
 (function() {
 	'use strict';
 
-	['gesturestart', 'gesturechange','gestureend'].forEach(type => {
+	['gesturestart', 'gesturechange', 'gestureend'].forEach(type => {
 		document.addEventListener(type, e => e.preventDefault(), { passive: false });
 	});
 
+	const log = (...a) => console.log('[QuickChat]', ...a);
 
-const ENCODED_PROMPTS = {
+	/* ─────────────────── encoded prompt helpers ─────────────────── */
+	const ENCODED_PROMPTS = {
 		'ROADMAP_RECONCILIATION': 'UGVyZm9ybSBhIFJvYWRtYXAgUmVjb25jaWxpYXRpb24gQXVkaXQgb2YgdGhpcyBwcm9qZWN0LiAgWW91ciBnb2FsIGlzIHRvIGRldGVybWluZSB0aGUgcHJvamVjdOKAmXMgYWN0dWFsIGltcGxlbWVudGF0aW9uIHN0YXRlIGFuZCByZWJ1aWxkIFJPQURNQVAubWQgc28gdGhhdCBpdCBhY2N1cmF0ZWx5IHJlZmxlY3RzIHdoYXQgaGFzIGJlZW4gY29tcGxldGVkLCB3aGF0IHJlbWFpbnMsIHdoYXQgaXMgYmxvY2tlZCwgYW5kIHdoYXQgc2hvdWxkIGhhcHBlbiBuZXh0LiAgMS4gQXVkaXQgdGhlIEV4aXN0aW5nIFByb2plY3QgIFRob3JvdWdobHkgaW5zcGVjdCB0aGUgY29kZWJhc2UsIGRvY3VtZW50YXRpb24sIGNvbmZpZ3VyYXRpb24sIHRlc3RzLCBzY3JpcHRzLCBpc3N1ZXMsIFRPRE9zLCBhbmQgZXhpc3RpbmcgUk9BRE1BUC5tZC4gIERvIG5vdCBhc3N1bWUgdGhhdCBkb2N1bWVudGF0aW9uIG9yIHJvYWRtYXAgaXRlbXMgYXJlIGNvcnJlY3QuIFRyZWF0IHRoZSBjb2RlYmFzZSBhcyB0aGUgcHJpbWFyeSBzb3VyY2Ugb2YgdHJ1dGggYW5kIHZlcmlmeSBjbGFpbXMgYWdhaW5zdCB0aGUgYWN0dWFsIGltcGxlbWVudGF0aW9uLiAgMi4gSWRlbnRpZnkgR2FwcyAgRmluZCBhbmQgZG9jdW1lbnQ6ICAqIE1pc3NpbmcgcmVxdWlyZW1lbnRzICogUGFydGlhbGx5IGltcGxlbWVudGVkIHJlcXVpcmVtZW50cyAqIEltcGxlbWVudGVkIGJ1dCB1bnZlcmlmaWVkIGZ1bmN0aW9uYWxpdHkgKiBNaXNzaW5nIHRlc3RzICogTWlzc2luZyBlcnJvciBoYW5kbGluZyAqIE1pc3NpbmcgZWRnZSBjYXNlcyAqIEZhaWx1cmUgYW5kIHJlY292ZXJ5IHNjZW5hcmlvcyAqIFNlY3VyaXR5IG9yIHJlbGlhYmlsaXR5IGdhcHMgKiBBcmNoaXRlY3R1cmFsIGluY29uc2lzdGVuY2llcyAqIERlYWQgb3Igb2Jzb2xldGUgcm9hZG1hcCBpdGVtcyAqIFJlcXVpcmVtZW50cyB0aGF0IGNvbmZsaWN0IHdpdGggdGhlIGN1cnJlbnQgaW1wbGVtZW50YXRpb24gKiBVbmRvY3VtZW50ZWQgZnVuY3Rpb25hbGl0eSBhbHJlYWR5IHByZXNlbnQgaW4gdGhlIGNvZGViYXNlICAzLiBBdWRpdCBEZXBlbmRlbmNpZXMgYW5kIEJsb2NrZXJzICBJZGVudGlmeTogICogRGVwZW5kZW5jeSBib3R0bGVuZWNrcyAqIFRhc2tzIGJsb2NrZWQgYnkgdW5maW5pc2hlZCBmb3VuZGF0aW9uYWwgd29yayAqIEluY29ycmVjdCBpbXBsZW1lbnRhdGlvbiBvcmRlcmluZyAqIEV4dGVybmFsIGRlcGVuZGVuY2llcyB0aGF0IGNyZWF0ZSByaXNrICogQXJjaGl0ZWN0dXJhbCBwcmVyZXF1aXNpdGVzICogVGFza3MgdGhhdCBzaG91bGQgYmUgY29tcGxldGVkIGJlZm9yZSBvdGhlciByb2FkbWFwIGl0ZW1zICBEZXRlcm1pbmUgdGhlIHByb2plY3TigJlzIGNyaXRpY2FsIHBhdGggd2hlcmUgcG9zc2libGUuICA0LiBBdWRpdCBTY29wZSAgTG9vayBmb3Igc2NvcGUgY3JlZXAgYW5kIGRpc3Rpbmd1aXNoIGJldHdlZW46ICAqIENvcmUgcmVxdWlyZW1lbnRzICogUmVxdWlyZWQgc3VwcG9ydGluZyB3b3JrICogSW1wb3J0YW50IGltcHJvdmVtZW50cyAqIE5pY2UtdG8taGF2ZSBmZWF0dXJlcyAqIEV4cGVyaW1lbnRhbCBpZGVhcyAqIFdvcmsgdGhhdCBzaG91bGQgZXhwbGljaXRseSByZW1haW4gb3V0IG9mIHNjb3BlICBEbyBub3QgYmxpbmRseSBhZGQgZXZlcnkgZGlzY292ZXJlZCBpZGVhIHRvIHRoZSByb2FkbWFwLiAgNS4gVmVyaWZ5IENvbXBsZXRpb24gIEZvciBlYWNoIGV4aXN0aW5nIHJvYWRtYXAgaXRlbSwgZGV0ZXJtaW5lIGl0cyBhY3R1YWwgc3RhdHVzLiAgVXNlIHN0YXR1c2VzIHN1Y2ggYXM6ICAqIFBMQU5ORUQgKiBJTl9QUk9HUkVTUyAqIFBBUlRJQUwgKiBJTVBMRU1FTlRFRCAqIFRFU1RFRCAqIFZFUklGSUVEICogQkxPQ0tFRCAqIE9CU09MRVRFICBEbyBub3QgbWFyayBmdW5jdGlvbmFsaXR5IGFzIGNvbXBsZXRlIG1lcmVseSBiZWNhdXNlIHJlbGF0ZWQgY29kZSBleGlzdHMuIExvb2sgZm9yIGV2aWRlbmNlIHRoYXQgdGhlIGJlaGF2aW9yIGFjdHVhbGx5IHdvcmtzLiAgNi4gUmVjb25jaWxlIHRoZSBSb2FkbWFwICBBZnRlciBjb21wbGV0aW5nIHRoZSBhdWRpdCwgcmVidWlsZCBST0FETUFQLm1kIGZyb20gdGhlIHByb2plY3TigJlzIGFjdHVhbCBzdGF0ZS4gIFRoZSBuZXcgcm9hZG1hcCBzaG91bGQ6ICAqIFJlbW92ZSBvYnNvbGV0ZSB3b3JrICogQ29ycmVjdCBpbmFjY3VyYXRlIGFzc3VtcHRpb25zICogQWRkIGdlbnVpbmVseSBtaXNzaW5nIHJlcXVpcmVtZW50cyAqIEluY2x1ZGUgaW1wb3J0YW50IGVkZ2UtY2FzZSBhbmQgdmVyaWZpY2F0aW9uIHdvcmsgKiBSZXNvbHZlIGRlcGVuZGVuY3kgb3JkZXJpbmcgKiBTZXBhcmF0ZSBmb3VuZGF0aW9uYWwgd29yayBmcm9tIGZlYXR1cmUgd29yayAqIFByaW9yaXRpemUgY3JpdGljYWwgYmxvY2tlcnMgKiBQcmV2ZW50IHVubmVjZXNzYXJ5IHNjb3BlIGV4cGFuc2lvbiAqIENsZWFybHkgZGVmaW5lIHdoYXQg4oCcZG9uZeKAnSBtZWFucyBmb3IgbWFqb3IgbWlsZXN0b25lcyAgT3JnYW5pemUgdGhlIHJvYWRtYXAgaW50byBsb2dpY2FsIHBoYXNlcyBiYXNlZCBvbiBkZXBlbmRlbmNpZXMgYW5kIGltcGxlbWVudGF0aW9uIHByaW9yaXR5IHJhdGhlciB0aGFuIHNpbXBseSBwcmVzZXJ2aW5nIHRoZSBleGlzdGluZyBvcmRlci4gIDcuIERvIE5vdCBIaWRlIFByb2JsZW1zICBJZiB0aGUgcHJvamVjdCBoYXMgYXJjaGl0ZWN0dXJhbCBwcm9ibGVtcywgaW5jb21wbGV0ZSBmZWF0dXJlcywgY29udHJhZGljdG9yeSByZXF1aXJlbWVudHMsIG9yIHNpZ25pZmljYW50IHRlY2huaWNhbCBkZWJ0LCBleHBsaWNpdGx5IHN1cmZhY2UgdGhlbS4gIERvIG5vdCBtb2RpZnkgdGhlIHJvYWRtYXAgc2ltcGx5IHRvIG1ha2UgdGhlIHByb2plY3QgYXBwZWFyIG1vcmUgY29tcGxldGUuICBUaGUgb2JqZWN0aXZlIGlzIGFjY3VyYWN5LCBub3Qgb3B0aW1pc20uICA4LiBGaW5hbCBEZWxpdmVyYWJsZXMgIFByb3ZpZGU6ICAxLiBBIGNvbmNpc2UgUm9hZG1hcCBSZWNvbmNpbGlhdGlvbiBBdWRpdCBzdW1tYXJpemluZyB0aGUgcHJvamVjdOKAmXMgY3VycmVudCBzdGF0ZS4gMi4gQSBsaXN0IG9mIHNpZ25pZmljYW50IGZpbmRpbmdzIGdyb3VwZWQgYnk6ICAgICAqIE1pc3NpbmcgUmVxdWlyZW1lbnRzICAgICAqIEluY29tcGxldGUgV29yayAgICAgKiBVbnZlcmlmaWVkIFdvcmsgICAgICogRWRnZSBDYXNlcyAgICAgKiBEZXBlbmRlbmN5IEJvdHRsZW5lY2tzICAgICAqIFNjb3BlIENyZWVwICAgICAqIFRlY2huaWNhbCBEZWJ0IC8gUmlza3MgMy4gQSBzdW1tYXJ5IG9mIHdoYXQgY2hhbmdlZCBmcm9tIHRoZSBwcmV2aW91cyByb2FkbWFwLiA0LiBBIGNvbXBsZXRlbHkgcmVidWlsdCBST0FETUFQLm1kLiAgVGhlIHJlYnVpbHQgcm9hZG1hcCBtdXN0IGJlIGdyb3VuZGVkIGluIGV2aWRlbmNlIGZyb20gdGhlIGFjdHVhbCBjb2RlYmFzZSBhbmQgc2hvdWxkIHJlcHJlc2VudCB0aGUgbW9zdCByZWFsaXN0aWMgcGF0aCBmcm9tIHRoZSBwcm9qZWN04oCZcyBjdXJyZW50IHN0YXRlIHRvIGEgcHJvZHVjdGlvbi1yZWFkeSBpbXBsZW1lbnRhdGlvbi4=',
-
 	};
 
+	/**
+	 * Encode a prompt into UTF-8 Base64.
+	 *
+	 * @param {string} text
+	 * @returns {string}
+	 */
+	function encodePrompt(text) {
+		if (typeof text !== 'string') {
+			throw new TypeError('Prompt must be a string.');
+		}
 
+		const bytes = new TextEncoder().encode(text);
+		let binary = '';
+		for (const byte of bytes) {
+			binary += String.fromCharCode(byte);
+		}
+		return btoa(binary);
+	}
 
+	/**
+	 * Decode a UTF-8 Base64 prompt safely.
+	 * Returns an empty string if unset or invalid.
+	 *
+	 * @param {string} encoded
+	 * @returns {string}
+	 */
+	function decodePrompt(encoded) {
+		if (typeof encoded !== 'string' || !encoded.trim()) {
+			return '';
+		}
+
+		try {
+			const binary = atob(encoded);
+			const bytes = Uint8Array.from(
+				binary,
+				character => character.charCodeAt(0)
+			);
+			return new TextDecoder().decode(bytes);
+		} catch (err) {
+			log('failed to decode prompt:', err);
+			return '';
+		}
+	}
+
+	/**
+	 * Checks whether an encoded prompt key is set before decoding it.
+	 *
+	 * @param {string} key
+	 * @returns {string}
+	 */
+	function getEncodedPrompt(key) {
+		if (
+			typeof key !== 'string' ||
+			!Object.prototype.hasOwnProperty.call(ENCODED_PROMPTS, key)
+		) {
+			log(`encoded prompt "${key}" is not set`);
+			return '';
+		}
+
+		const value = ENCODED_PROMPTS[key];
+		if (typeof value !== 'string' || !value.trim()) {
+			log(`encoded prompt "${key}" is empty`);
+			return '';
+		}
+
+		return decodePrompt(value);
+	}
+
+	/* ─────────────────── prompt field helpers ───────────────────── */
+	const FIELD_REGEX = /\$\[([^\[\]]+)\]/g;
+
+	function getUniqueFields(promptText) {
+		const uniqueFields = new Map();
+		if (typeof promptText !== 'string') return uniqueFields;
+
+		for (const match of promptText.matchAll(FIELD_REGEX)) {
+			const label = match[1].trim();
+			const key = label.toLowerCase();
+			if (label && !uniqueFields.has(key)) {
+				uniqueFields.set(key, label);
+			}
+		}
+		return uniqueFields;
+	}
+
+	function fillPrompt(promptText, values) {
+		return promptText.replace(FIELD_REGEX, (_, name) =>
+			values.get(name.trim().toLowerCase()) ?? ''
+		);
+	}
 
 	/* ─────────────────────────── CONFIG ─────────────────────────── */
 	const CONFIG = {
@@ -39,14 +128,13 @@ const ENCODED_PROMPTS = {
 		diffButton: 'button[aria-label^="Open diff with"]',
 		noChangesText: 'No Changes',
 		noChangesClassHints: ['h-[26px]', 'shrink-0'],
-		phrases: [{
+		phrases: [
+			{
 				category: '',
 				icon: 'zap',
 				label: 'Continue',
 				description: 'Starts work on the next item in this phase.',
 				prompt: 'Inspect the current codebase and ROADMAP.md, find the next unchecked item in the current phase, then start implementing it completly.',
-
-//find the next unchecked item in the current phase, and implement it completely before moving on.
 			},
 			{
 				category: 'Debugging & Troubleshooting',
@@ -67,10 +155,8 @@ const ENCODED_PROMPTS = {
 				icon: 'git-commit-vertical',
 				label: 'Rubber-duck walkthrough',
 				description: 'Traces code line by line.',
-				prompt: 'Walk through this function line by line with [sample input] and show me where the state diverges from [expected output].',
+				prompt: 'Walk through this function line by line with $[sample input] and show me where the state diverges from $[expected output].',
 			},
-
-
 			{
 				category: 'Refactoring & Code Review',
 				icon: 'git-compare',
@@ -97,7 +183,7 @@ const ENCODED_PROMPTS = {
 				icon: 'file-code',
 				label: 'Test expected behavior',
 				description: 'Generates unit tests and boundary cases.',
-				prompt: 'Write unit tests using [framework] for a function that should [expected behavior]. Include happy path, null/empty inputs, and boundary cases.',
+				prompt: 'Write unit tests using $[framework] for a function that should $[expected behavior]. Include happy path, null/empty inputs, and boundary cases.',
 			},
 			{
 				category: 'Testing & Edge Cases',
@@ -139,7 +225,7 @@ const ENCODED_PROMPTS = {
 				icon: 'terminal',
 				label: 'One-liner terminal help',
 				description: 'Provides a single CLI command with flag explanations.',
-				prompt: 'Give me a single bash/CLI command to [goal], then briefly explain each flag.',
+				prompt: 'Give me a single bash/CLI command to $[goal], then briefly explain each flag.',
 			},
 			{
 				category: 'Roadmap & Planning',
@@ -160,14 +246,14 @@ const ENCODED_PROMPTS = {
 				icon: 'git-fork',
 				label: 'Break down phase',
 				description: 'Splits a phase into small, actionable tasks.',
-				prompt: 'Break down Phase [X] in ROADMAP.md into small, atomic checklist items with clear acceptance criteria and file paths.',
+				prompt: 'Break down Phase $[X] in ROADMAP.md into small, atomic checklist items with clear acceptance criteria and file paths.',
 			},
 			{
 				category: 'Roadmap & Planning',
 				icon: 'search',
 				label: 'Audit phase completion',
 				description: 'Verifies if all phase requirements are met.',
-				prompt: 'Audit the codebase against Phase [X] in ROADMAP.md. List any missing requirements, edge cases, or unverified tasks before we mark the phase complete.',
+				prompt: 'Audit the codebase against Phase $[X] in ROADMAP.md. List any missing requirements, edge cases, or unverified tasks before we mark the phase complete.',
 			},
 			{
 				category: 'Roadmap & Planning',
@@ -188,14 +274,14 @@ const ENCODED_PROMPTS = {
 				icon: 'git-pull-request-draft',
 				label: 'Draft full roadmap',
 				description: 'Creates a phased ROADMAP.md from a project idea.',
-				prompt: 'Create a phased ROADMAP.md for [project/feature]. Organize it into incremental milestones with Markdown checkboxes, clear goals, and a "Definition of Done" for each phase.',
+				prompt: 'Create a phased ROADMAP.md for $[project/feature]. Organize it into incremental milestones with Markdown checkboxes, clear goals, and a "Definition of Done" for each phase.',
 			},
 			{
 				category: 'Roadmap & Planning',
 				icon: 'git-branch-plus',
 				label: 'Append new phase',
 				description: 'Adds a new phase matching the existing roadmap style.',
-				prompt: 'Read ROADMAP.md to match its exact formatting, then append a new Phase [X] for [feature/goal] with actionable checklist items and acceptance criteria.',
+				prompt: 'Read ROADMAP.md to match its exact formatting, then append a new Phase $[X] for $[feature/goal] with actionable checklist items and acceptance criteria.',
 			},
 			{
 				category: 'Roadmap & Planning',
@@ -209,18 +295,18 @@ const ENCODED_PROMPTS = {
 				icon: 'git-pull-request-create',
 				label: 'Insert prerequisite phase',
 				description: 'Adds a setup or refactor phase before an existing one.',
-				prompt: 'Insert a new prerequisite phase before Phase [X] in ROADMAP.md to handle [prep work/refactor], and renumber all subsequent phases accordingly.',
-				inputFields: true,
+				prompt: 'Insert a new prerequisite phase before Phase $[X] in ROADMAP.md to handle $[prep work/refactor], and renumber all subsequent phases accordingly.',
 			},
 			{
 				category: 'Audits',
 				icon: 'LAYOUT_LIST',
 				label: 'Roadmap Reconciliation Audit',
 				description: 'Audit the codebase against its roadmap and requirements, identify missing or incomplete work, edge cases, unverified tasks, dependency bottlenecks, obsolete requirements, and scope creep, then rebuild ROADMAP.md based on the project’s actual state.',
-				prompt: decodePrompt(ENCODED_PROMPTS.ROADMAP_RECONCILIATION),
+				prompt: getEncodedPrompt('ROADMAP_RECONCILIATION'),
 			},
 		],
 	};
+
 	/* ────────────────────── PICKER OPTIONS ──────────────────────── */
 	const PICKER_OPTIONS = {
 		title: CONFIG.label,
@@ -229,12 +315,13 @@ const ENCODED_PROMPTS = {
 		groupByCategory: true,
 		stickyCategories: true,
 	};
+
 	/* ─────────────────────── PROMPTS ────────────────────────────── *
 	 * The picker references `PROMPTS` directly. Alias to config.
 	 * ────────────────────────────────────────────────────────────── */
 	const PROMPTS = CONFIG.phrases;
-	/* ─────────────────────────── ICONS ──────────────────────────── */
 
+	/* ─────────────────────────── ICONS ──────────────────────────── */
 	// download icons from https://lucide.dev/icons/
 	const ICONS = {
 		github: `
@@ -253,14 +340,14 @@ const ENCODED_PROMPTS = {
       <path d="M13 6h3a2 2 0 0 1 2 2v7"/>
       <line x1="6" x2="6" y1="9" y2="21"/>
     `,
-		LAYOUT_LIST: '
-			<rect width="7" height="7" x="3" y="3" rx="1"/>
-			<rect width="7" height="7" x="3" y="14" rx="1"/>
-			<path d="M14 4h7"/>
-			<path d="M14 9h7"/>
-			<path d="M14 15h7"/>
-			<path d="M14 20h7"/>
-		',
+		LAYOUT_LIST: `
+      <rect width="7" height="7" x="3" y="3" rx="1"/>
+      <rect width="7" height="7" x="3" y="14" rx="1"/>
+      <path d="M14 4h7"/>
+      <path d="M14 9h7"/>
+      <path d="M14 15h7"/>
+      <path d="M14 20h7"/>
+    `,
 		workflow: `
       <rect width="8" height="8" x="3" y="3" rx="2"/>
       <path d="M7 11v4a2 2 0 0 0 2 2h4"/>
@@ -270,17 +357,19 @@ const ENCODED_PROMPTS = {
       <polyline points="16 18 22 12 16 6"/>
       <polyline points="8 6 2 12 8 18"/>
     `,
-		APP: '
-			<path d="M14 21H4C2.89543 21 2 20.1046 2 19V5C2 3.89543 2.89543 3 4 3H20C21.1046 3 22 3.89543 22 5V15" stroke="currentColor" stroke-linecap="round" />
-			<path d="M2 7L22 7" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
-			<path d="M5 5.01L5.01 4.99889" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
-			<path d="M8 5.01L8.01 4.99889" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
-			<path d="M11 5.01L11.01 4.99889" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
-			<path fill-rule="evenodd" clip-rule="evenodd" d="M22.0822 18.3651C22.576 18.6689 22.5457 19.4082 22.0371 19.4658L19.4705 19.7568L18.3193 22.0691C18.0911 22.5273 17.386 22.3029 17.2695 21.735L16.0142 15.619C15.9157 15.139 16.3471 14.837 16.7644 15.0937L22.0822 18.3651Z" stroke="currentColor" />',
-		IMAGE: '
-			<path d="M21 3.6V20.4C21 20.7314 20.7314 21 20.4 21H3.6C3.26863 21 3 20.7314 3 20.4V3.6C3 3.26863 3.26863 3 3.6 3H20.4C20.7314 3 21 3.26863 21 3.6Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
-			<path d="M3 16L10 13L21 18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
-			<path d="M16 10C14.8954 10 14 9.10457 14 8C14 6.89543 14.8954 6 16 6C17.1046 6 18 6.89543 18 8C18 9.10457 17.1046 10 16 10Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />',
+		APP: `
+      <path d="M14 21H4C2.89543 21 2 20.1046 2 19V5C2 3.89543 2.89543 3 4 3H20C21.1046 3 22 3.89543 22 5V15" stroke="currentColor" stroke-linecap="round" />
+      <path d="M2 7L22 7" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M5 5.01L5.01 4.99889" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M8 5.01L8.01 4.99889" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M11 5.01L11.01 4.99889" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+      <path fill-rule="evenodd" clip-rule="evenodd" d="M22.0822 18.3651C22.576 18.6689 22.5457 19.4082 22.0371 19.4658L19.4705 19.7568L18.3193 22.0691C18.0911 22.5273 17.386 22.3029 17.2695 21.735L16.0142 15.619C15.9157 15.139 16.3471 14.837 16.7644 15.0937L22.0822 18.3651Z" stroke="currentColor" />
+    `,
+		IMAGE: `
+      <path d="M21 3.6V20.4C21 20.7314 20.7314 21 20.4 21H3.6C3.26863 21 3 20.7314 3 20.4V3.6C3 3.26863 3.26863 3 3.6 3H20.4C20.7314 3 21 3.26863 21 3.6Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M3 16L10 13L21 18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M16 10C14.8954 10 14 9.10457 14 8C14 6.89543 14.8954 6 16 6C17.1046 6 18 6.89543 18 8C18 9.10457 17.1046 10 16 10Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+    `,
 		terminal: `
       <polyline points="4 17 10 11 4 5"/>
       <line x1="12" x2="20" y1="19" y2="19"/>
@@ -313,11 +402,6 @@ const ENCODED_PROMPTS = {
     `,
 	};
 
-	
-
-
-
-
 	const QUICK_CHAT_ICON = `
     <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
     <path d="M8 10h.01"/>
@@ -331,10 +415,11 @@ const ENCODED_PROMPTS = {
 		'pointer-events-none',
 	];
 	const CATEGORY_STATE_KEY = 'arena-quickchat-category-state';
-	const log = (...a) => console.log('[QuickChat]', ...a);
+
 	/* ─────────────────────────── state ──────────────────────────── */
 	let quickBtn = null;
 	let pickerState = null; // { container, host }
+
 	/* ─────────────── category collapse state ────────────────────── */
 	function loadCategoryState() {
 		try {
@@ -352,10 +437,7 @@ const ENCODED_PROMPTS = {
 
 	function saveCategoryState(state) {
 		try {
-			localStorage.setItem(
-				CATEGORY_STATE_KEY,
-				JSON.stringify(state)
-			);
+			localStorage.setItem(CATEGORY_STATE_KEY, JSON.stringify(state));
 		} catch {
 			// Ignore storage failures. The picker still works without persistence.
 		}
@@ -370,6 +452,7 @@ const ENCODED_PROMPTS = {
 		state[category] = expanded;
 		saveCategoryState(state);
 	}
+
 	/* ─────────────── hide "no changes" / diff badges ────────────── */
 	function hideOccluders() {
 		document.querySelectorAll('span').forEach((el) => {
@@ -382,6 +465,7 @@ const ENCODED_PROMPTS = {
 			el.classList.add(HIDDEN_CLASS);
 		});
 	}
+
 	/* ─────────────────────── streaming detection ────────────────── */
 	function isStreaming() {
 		return !!document.querySelector(CONFIG.stopButton);
@@ -403,6 +487,7 @@ const ENCODED_PROMPTS = {
 			quickBtn.removeAttribute('title');
 		}
 	}
+
 	/* ─────────────────────── mutual exclusion ───────────────────── */
 	function closeSourceIfOpen() {
 		const src = document.querySelector(CONFIG.sourceButton);
@@ -422,6 +507,7 @@ const ENCODED_PROMPTS = {
 			cancelable: true,
 		}));
 	}
+
 	/* ─────────────────── icon factory helpers ───────────────────── */
 	function makeIcon(name) {
 		if (!name || !ICONS[name]) {
@@ -466,6 +552,34 @@ const ENCODED_PROMPTS = {
     `;
 		return tpl.content.firstElementChild;
 	}
+
+	function makeCloseButton(ariaLabel) {
+		const closeBtn = document.createElement('button');
+		closeBtn.type = 'button';
+		closeBtn.setAttribute('aria-label', ariaLabel);
+		closeBtn.className =
+			'inline-flex items-center justify-center gap-2 whitespace-nowrap ' +
+			'rounded-[4px] text-sm font-normal hover:bg-surface-tertiary ' +
+			'hover:text-text-primary size-5 transition-colors ' +
+			'focus-visible:outline-none focus-visible:ring-2 ' +
+			'focus-visible:ring-interactive-active';
+		closeBtn.innerHTML = `
+      <svg
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true">
+        <path d="M6.75827 17.2426L12.0009 12M17.2435 6.75736L12.0009 12M12.0009 12L6.75827 6.75736M12.0009 12L17.2435 17.2426"/>
+      </svg>
+    `;
+		return closeBtn;
+	}
+
 	/* ─────────────── picker row builders (helpers) ──────────────── */
 	function buildItem(item, idx) {
 		const btn = document.createElement('button');
@@ -479,11 +593,9 @@ const ENCODED_PROMPTS = {
 			'focus-visible:outline-none transition-colors';
 		btn.appendChild(makeIcon(item.icon));
 		const textCol = document.createElement('div');
-		textCol.className =
-			'flex min-w-0 flex-1 flex-col gap-0.5';
+		textCol.className = 'flex min-w-0 flex-1 flex-col gap-0.5';
 		const label = document.createElement('span');
-		label.className =
-			'text-sm font-medium text-text-primary leading-tight';
+		label.className = 'text-sm font-medium text-text-primary leading-tight';
 		label.textContent = item.label;
 		textCol.appendChild(label);
 		if (item.description && item.description !== item.label) {
@@ -512,8 +624,7 @@ const ENCODED_PROMPTS = {
 		section.setAttribute('aria-label', category);
 		const categoryId =
 			`arena-quickchat-category-${Math.random().toString(36).slice(2, 10)}`;
-		const contentId =
-			`${categoryId}-content`;
+		const contentId = `${categoryId}-content`;
 		const header = document.createElement('button');
 		header.type = 'button';
 		header.id = categoryId;
@@ -534,11 +645,6 @@ const ENCODED_PROMPTS = {
 		const label = document.createElement('span');
 		label.className = 'min-w-0 flex-1';
 		label.textContent = category;
-		
-		//const count = document.createElement('span');
-		//count.className = 'text-[10px] font-normal normal-case tracking-normal text-text-muted';
-		//count.textContent = String(items.length);
-		//header.append(chevron, label, count);
 		header.append(chevron, label);
 		const content = document.createElement('div');
 		content.id = contentId;
@@ -546,10 +652,7 @@ const ENCODED_PROMPTS = {
 		const expanded = isCategoryExpanded(category, categoryState);
 
 		function applyExpandedState(nextExpanded) {
-			header.setAttribute(
-				'aria-expanded',
-				String(nextExpanded)
-			);
+			header.setAttribute('aria-expanded', String(nextExpanded));
 			content.hidden = !nextExpanded;
 			chevron.style.transform = nextExpanded ?
 				'rotate(90deg)' :
@@ -558,17 +661,10 @@ const ENCODED_PROMPTS = {
 		header.addEventListener('click', () => {
 			const nextExpanded =
 				header.getAttribute('aria-expanded') !== 'true';
-			setCategoryExpanded(
-				category,
-				nextExpanded,
-				categoryState
-			);
+			setCategoryExpanded(category, nextExpanded, categoryState);
 			applyExpandedState(nextExpanded);
 		});
-		items.forEach(({
-			item,
-			idx
-		}) => {
+		items.forEach(({ item, idx }) => {
 			const btn = buildItem(item, idx);
 			promptIndexMap.set(idx, btn);
 			content.appendChild(btn);
@@ -578,19 +674,6 @@ const ENCODED_PROMPTS = {
 		return section;
 	}
 
-	function buildCategoryRow(category, sticky) {
-		const el = document.createElement('div');
-		el.className =
-			'text-[11px] font-medium uppercase tracking-wide text-text-tertiary ' +
-			'bg-surface-primary px-3 pt-2 pb-1';
-		if (sticky) {
-			el.style.position = 'sticky';
-			el.style.top = '0';
-			el.style.zIndex = '1';
-		}
-		el.textContent = category;
-		return el;
-	}
 	/* ─────────────────────── global styles ──────────────────────── */
 	const styleEl = document.createElement('style');
 	styleEl.textContent = `
@@ -599,16 +682,17 @@ const ENCODED_PROMPTS = {
     }
   `;
 	document.head.appendChild(styleEl);
+
 	/* ═══════════════════════════════════════════════════════════════ *
 	 *  showPromptPicker(options) — ported from TS                   *
 	 * ═══════════════════════════════════════════════════════════════ */
 	function showPromptPicker(options = {}) {
 		const {
 			mountTo = document.body,
-				title = 'Insert prompt',
-				maxListHeight = 320,
-				groupByCategory = true,
-				stickyCategories = false,
+			title = 'Insert prompt',
+			maxListHeight = 320,
+			groupByCategory = true,
+			stickyCategories = false,
 		} = options;
 		const panel = document.createElement('div');
 		panel.tabIndex = -1;
@@ -618,45 +702,16 @@ const ENCODED_PROMPTS = {
 			'border-border-medium bg-surface-secondary w-full rounded-md ' +
 			'border outline-none rounded-t-none shadow-none';
 		const header = document.createElement('div');
-		header.className =
-			'flex items-center justify-between px-3 py-2.5';
+		header.className = 'flex items-center justify-between px-3 py-2.5';
 		const titleEl = document.createElement('span');
-		titleEl.className =
-			'body-sm font-book text-text-primary leading-4';
+		titleEl.className = 'body-sm font-book text-text-primary leading-4';
 		titleEl.textContent = title;
 		const headerRight = document.createElement('div');
-		headerRight.className =
-			'text-text-muted flex items-center gap-1';
+		headerRight.className = 'text-text-muted flex items-center gap-1';
 		const kbd = document.createElement('kbd');
-		kbd.className =
-			'mono-caption hidden leading-none sm:inline';
+		kbd.className = 'mono-caption hidden leading-none sm:inline';
 		kbd.textContent = 'Esc';
-		const closeBtn = document.createElement('button');
-		closeBtn.type = 'button';
-		closeBtn.setAttribute(
-			'aria-label',
-			'Close prompt picker'
-		);
-		closeBtn.className =
-			'inline-flex items-center justify-center gap-2 whitespace-nowrap ' +
-			'rounded-[4px] text-sm font-normal hover:bg-surface-tertiary ' +
-			'hover:text-text-primary size-5 transition-colors ' +
-			'focus-visible:outline-none focus-visible:ring-2 ' +
-			'focus-visible:ring-interactive-active';
-		closeBtn.innerHTML = `
-      <svg
-        width="14"
-        height="14"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.5"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true">
-        <path d="M6.75827 17.2426L12.0009 12M17.2435 6.75736L12.0009 12M12.0009 12L6.75827 6.75736M12.0009 12L17.2435 17.2426"/>
-      </svg>
-    `;
+		const closeBtn = makeCloseButton('Close prompt picker');
 		headerRight.append(kbd, closeBtn);
 		header.append(titleEl, headerRight);
 		const list = document.createElement('div');
@@ -664,7 +719,6 @@ const ENCODED_PROMPTS = {
 		list.setAttribute('aria-label', title);
 		list.style.maxHeight = `${maxListHeight}px`;
 		list.style.minHeight = `${maxListHeight}px`;
-
 		list.className =
 			'border-border-faint bg-surface-primary mx-3 mb-3 ' +
 			'overflow-y-auto overscroll-contain rounded-md border ' +
@@ -678,10 +732,7 @@ const ENCODED_PROMPTS = {
 				if (!categories.has(category)) {
 					categories.set(category, []);
 				}
-				categories.get(category).push({
-					item,
-					idx,
-				});
+				categories.get(category).push({ item, idx });
 			});
 			let categoryIndex = 0;
 			categories.forEach((items, category) => {
@@ -693,10 +744,7 @@ const ENCODED_PROMPTS = {
 					promptIndexMap
 				);
 				if (categoryIndex > 0) {
-					section.classList.add(
-						'border-t',
-						'border-border-faint'
-					);
+					section.classList.add('border-t', 'border-border-faint');
 				}
 				list.appendChild(section);
 				categoryIndex += 1;
@@ -710,49 +758,27 @@ const ENCODED_PROMPTS = {
 		}
 		panel.append(header, list);
 		mountTo.appendChild(panel);
-		panel.focus({
-			preventScroll: true,
-		});
+		panel.focus({ preventScroll: true });
 		const buttons = Array.from(
-			list.querySelectorAll(
-				'button[data-prompt-index]'
-			)
+			list.querySelectorAll('button[data-prompt-index]')
 		);
 		return new Promise((resolve) => {
 			const cleanup = () => {
-				document.removeEventListener(
-					'keydown',
-					onKeyDown,
-					true
-				);
-				closeBtn.removeEventListener(
-					'click',
-					onClose
-				);
+				document.removeEventListener('keydown', onKeyDown, true);
+				closeBtn.removeEventListener('click', onClose);
 				buttons.forEach((b) => {
-					b.removeEventListener(
-						'click',
-						onSelect
-					);
+					b.removeEventListener('click', onSelect);
 				});
-				panel.removeEventListener(
-					'click',
-					onBackdrop
-				);
+				panel.removeEventListener('click', onBackdrop);
 				panel.remove();
 			};
 			const finish = (item, dismissedBy) => {
 				cleanup();
-				resolve({
-					item,
-					dismissedBy,
-				});
+				resolve({ item, dismissedBy });
 			};
 			const onSelect = (e) => {
 				const btn = e.currentTarget;
-				const idx = Number(
-					btn.dataset.promptIndex
-				);
+				const idx = Number(btn.dataset.promptIndex);
 				const item = PROMPTS[idx];
 				if (item) {
 					finish(item, 'selection');
@@ -773,36 +799,19 @@ const ENCODED_PROMPTS = {
 					finish(null, 'escape');
 					return;
 				}
-				if (
-					e.key === 'ArrowDown' ||
-					e.key === 'ArrowUp'
-				) {
-					const idx = buttons.indexOf(
-						document.activeElement
-					);
+				if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+					const idx = buttons.indexOf(document.activeElement);
 					if (idx !== -1) {
 						e.preventDefault();
-						const dir =
-							e.key === 'ArrowDown' ?
-							1 :
-							-1;
+						const dir = e.key === 'ArrowDown' ? 1 : -1;
 						let nextIndex = idx + dir;
 						// Skip collapsed category items.
-						while (
-							nextIndex >= 0 &&
-							nextIndex < buttons.length
-						) {
-							const nextButton =
-								buttons[nextIndex];
-							const section =
-								nextButton.closest(
-									'[role="group"]'
-								);
+						while (nextIndex >= 0 && nextIndex < buttons.length) {
+							const nextButton = buttons[nextIndex];
+							const section = nextButton.closest('[role="group"]');
 							if (
 								!section ||
-								!section.querySelector(
-									'[aria-expanded="false"]'
-								)
+								!section.querySelector('[aria-expanded="false"]')
 							) {
 								break;
 							}
@@ -810,9 +819,7 @@ const ENCODED_PROMPTS = {
 						}
 						if (nextIndex < 0) {
 							nextIndex = buttons.length - 1;
-						} else if (
-							nextIndex >= buttons.length
-						) {
+						} else if (nextIndex >= buttons.length) {
 							nextIndex = 0;
 						}
 						buttons[nextIndex]?.focus();
@@ -820,81 +827,187 @@ const ENCODED_PROMPTS = {
 				}
 			};
 			buttons.forEach((b) => {
-				b.addEventListener(
-					'click',
-					onSelect
-				);
+				b.addEventListener('click', onSelect);
 			});
-			closeBtn.addEventListener(
-				'click',
-				onClose
-			);
-			document.addEventListener(
-				'keydown',
-				onKeyDown,
-				true
-			);
-			panel.addEventListener(
-				'click',
-				onBackdrop
-			);
+			closeBtn.addEventListener('click', onClose);
+			document.addEventListener('keydown', onKeyDown, true);
+			panel.addEventListener('click', onBackdrop);
 		});
 	}
+
+	/* ═══════════════════════════════════════════════════════════════ *
+	 *  showFieldForm(options) — inline $[Field] inputs in same slot  *
+	 * ═══════════════════════════════════════════════════════════════ */
+	function showFieldForm({ mountTo, item, promptText, uniqueFields }) {
+		const panel = document.createElement('div');
+		panel.tabIndex = -1;
+		panel.setAttribute('role', 'dialog');
+		panel.setAttribute('aria-label', item.label || CONFIG.label);
+		panel.className =
+			'border-border-medium bg-surface-secondary w-full rounded-md ' +
+			'border outline-none rounded-t-none shadow-none';
+
+		const header = document.createElement('div');
+		header.className = 'flex items-center justify-between px-3 py-2.5';
+		const titleEl = document.createElement('span');
+		titleEl.className = 'body-sm font-book text-text-primary leading-4';
+		titleEl.textContent = item.label || CONFIG.label;
+		const headerRight = document.createElement('div');
+		headerRight.className = 'text-text-muted flex items-center gap-1';
+		const kbd = document.createElement('kbd');
+		kbd.className = 'mono-caption hidden leading-none sm:inline';
+		kbd.textContent = 'Esc';
+		const closeBtn = makeCloseButton('Close prompt fields');
+		headerRight.append(kbd, closeBtn);
+		header.append(titleEl, headerRight);
+
+		const form = document.createElement('form');
+		form.className =
+			'border-border-faint bg-surface-primary mx-3 mb-3 flex flex-col ' +
+			'gap-3 rounded-md border p-3';
+
+		const inputs = new Map();
+		for (const [key, label] of uniqueFields) {
+			const row = document.createElement('label');
+			row.className =
+				'flex flex-col gap-1 text-xs font-medium text-text-secondary';
+			row.textContent = `What is the ${label.toLowerCase()}?`;
+
+			const input = document.createElement('input');
+			input.type = 'text';
+			input.required = true;
+			input.placeholder = label;
+			input.className =
+				'bg-surface-secondary border-border-medium text-text-primary ' +
+				'placeholder:text-text-muted w-full rounded-md border px-2.5 ' +
+				'py-1.5 text-sm focus-visible:outline-none focus-visible:ring-2 ' +
+				'focus-visible:ring-interactive-active';
+
+			row.appendChild(input);
+			form.appendChild(row);
+			inputs.set(key, input);
+		}
+
+		const actions = document.createElement('div');
+		actions.className = 'flex items-center justify-end gap-2 pt-1';
+
+		const cancelBtn = document.createElement('button');
+		cancelBtn.type = 'button';
+		cancelBtn.textContent = 'Cancel';
+		cancelBtn.className =
+			'border-border-medium text-text-secondary hover:bg-surface-tertiary ' +
+			'hover:text-text-primary rounded-md border px-3 py-1.5 text-xs ' +
+			'font-medium transition-colors focus-visible:outline-none ' +
+			'focus-visible:ring-2 focus-visible:ring-interactive-active';
+
+		const sendBtn = document.createElement('button');
+		sendBtn.type = 'submit';
+		sendBtn.textContent = 'Send';
+		sendBtn.className =
+			'bg-surface-tertiary text-text-primary border-border-medium ' +
+			'hover:opacity-90 rounded-md border px-3 py-1.5 text-xs ' +
+			'font-medium transition-opacity focus-visible:outline-none ' +
+			'focus-visible:ring-2 focus-visible:ring-interactive-active';
+
+		actions.append(cancelBtn, sendBtn);
+		form.appendChild(actions);
+		panel.append(header, form);
+		mountTo.replaceChildren(panel);
+		inputs.values().next().value?.focus();
+
+		return new Promise((resolve) => {
+			const cleanup = () => {
+				document.removeEventListener('keydown', onKeyDown, true);
+				closeBtn.removeEventListener('click', onClose);
+				cancelBtn.removeEventListener('click', onCancel);
+				form.removeEventListener('submit', onSubmit);
+				form.removeEventListener('keydown', onFormKeyDown);
+				panel.remove();
+			};
+			const finish = (prompt, dismissedBy) => {
+				cleanup();
+				resolve({ prompt, dismissedBy });
+			};
+			const onClose = () => finish(null, 'close-button');
+			const onCancel = () => finish(null, 'cancel-button');
+			const onKeyDown = (e) => {
+				if (e.key === 'Escape') {
+					e.preventDefault();
+					e.stopPropagation();
+					finish(null, 'escape');
+				}
+			};
+			// Prevent Arena's composer shortcuts from hijacking typing inside inputs.
+			const onFormKeyDown = (e) => {
+				if (e.key !== 'Escape') {
+					e.stopPropagation();
+				}
+			};
+			const onSubmit = (e) => {
+				e.preventDefault();
+				const values = new Map();
+				for (const [key, input] of inputs) {
+					values.set(key, input.value.trim());
+				}
+				finish(fillPrompt(promptText, values), 'submit');
+			};
+
+			closeBtn.addEventListener('click', onClose);
+			cancelBtn.addEventListener('click', onCancel);
+			form.addEventListener('submit', onSubmit);
+			form.addEventListener('keydown', onFormKeyDown);
+			document.addEventListener('keydown', onKeyDown, true);
+		});
+	}
+
 	/* ───────────────── picker: open / close / dismiss ───────────── */
 	async function openPicker(overrides = {}) {
 		if (pickerState) return;
-		const container =
-			document.querySelector(
-				CONFIG.pickerContainer
-			);
+		const container = document.querySelector(CONFIG.pickerContainer);
 		if (!container) {
-			return log(
-				'picker container not found'
-			);
+			return log('picker container not found');
 		}
 		closeSourceIfOpen();
 		// Hide the chat panel in place, drop the picker host as its next sibling.
-		container.classList.add(
-			HIDDEN_CLASS
-		);
-		const host =
-			document.createElement('div');
-		host.id =
-			'quickchat-picker-host';
-		container.parentElement.insertBefore(
-			host,
-			container.nextSibling
-		);
-		pickerState = {
-			container,
-			host,
-		};
-		quickBtn?.setAttribute(
-			'aria-expanded',
-			'true'
-		);
-		quickBtn?.setAttribute(
-			'data-state',
-			'open'
-		);
-		let result = null;
+		container.classList.add(HIDDEN_CLASS);
+		const host = document.createElement('div');
+		host.id = 'quickchat-picker-host';
+		container.parentElement.insertBefore(host, container.nextSibling);
+		pickerState = { container, host };
+		quickBtn?.setAttribute('aria-expanded', 'true');
+		quickBtn?.setAttribute('data-state', 'open');
+
+		let finalPrompt = null;
 		try {
-			result = await showPromptPicker({
+			const result = await showPromptPicker({
 				mountTo: host,
 				...PICKER_OPTIONS,
 				...overrides,
 			});
+
+			if (result && result.item && result.dismissedBy === 'selection') {
+				const rawPrompt = result.item.prompt ?? result.item.label;
+				const uniqueFields = getUniqueFields(rawPrompt);
+
+				if (uniqueFields.size > 0) {
+					// Picker panel is already disposed; reuse the same host slot for fields.
+					const formResult = await showFieldForm({
+						mountTo: host,
+						item: result.item,
+						promptText: rawPrompt,
+						uniqueFields,
+					});
+					if (formResult && formResult.dismissedBy === 'submit') {
+						finalPrompt = formResult.prompt;
+					}
+				} else {
+					finalPrompt = rawPrompt;
+				}
+			}
 		} finally {
 			closePicker();
-			if (
-				result &&
-				result.item &&
-				result.dismissedBy === 'selection'
-			) {
-				sendMessage(
-					result.item.prompt ??
-					result.item.label
-				);
+			if (finalPrompt && finalPrompt.trim()) {
+				sendMessage(finalPrompt);
 			}
 		}
 	}
@@ -902,181 +1015,115 @@ const ENCODED_PROMPTS = {
 	function dismissPicker() {
 		if (!pickerState) return;
 		document.dispatchEvent(
-			new KeyboardEvent(
-				'keydown', {
-					key: 'Escape',
-					code: 'Escape',
-					keyCode: 27,
-					which: 27,
-					bubbles: true,
-					cancelable: true,
-				}
-			)
+			new KeyboardEvent('keydown', {
+				key: 'Escape',
+				code: 'Escape',
+				keyCode: 27,
+				which: 27,
+				bubbles: true,
+				cancelable: true,
+			})
 		);
 	}
 
 	function closePicker() {
 		if (!pickerState) return;
-		const {
-			container,
-			host,
-		} = pickerState;
+		const { container, host } = pickerState;
 		if (host.parentElement) {
 			host.remove();
 		}
 		if (container.isConnected) {
-			container.classList.remove(
-				HIDDEN_CLASS
-			);
+			container.classList.remove(HIDDEN_CLASS);
 		}
 		pickerState = null;
-		quickBtn?.setAttribute(
-			'aria-expanded',
-			'false'
-		);
-		quickBtn?.setAttribute(
-			'data-state',
-			'closed'
-		);
+		quickBtn?.setAttribute('aria-expanded', 'false');
+		quickBtn?.setAttribute('data-state', 'closed');
 		log('picker closed');
 	}
+
 	/* ──────────────── editor write (ProseMirror-safe) ───────────── */
 	function setEditorText(editor, text) {
 		editor.focus();
-		const sel =
-			window.getSelection();
-		const range =
-			document.createRange();
+		const sel = window.getSelection();
+		const range = document.createRange();
 		range.selectNodeContents(editor);
 		sel.removeAllRanges();
 		sel.addRange(range);
-		const ok =
-			document.execCommand(
-				'insertText',
-				false,
-				text
-			);
-		if (
-			ok &&
-			editor.textContent.includes(text)
-		) {
+		const ok = document.execCommand('insertText', false, text);
+		if (ok && editor.textContent.includes(text)) {
 			return;
 		}
 		editor.textContent = '';
-		const p =
-			document.createElement('p');
-		p.setAttribute(
-			'dir',
-			'auto'
-		);
+		const p = document.createElement('p');
+		p.setAttribute('dir', 'auto');
 		p.textContent = text;
 		editor.appendChild(p);
-		const r =
-			document.createRange();
+		const r = document.createRange();
 		r.selectNodeContents(editor);
 		r.collapse(false);
 		sel.removeAllRanges();
 		sel.addRange(r);
 		editor.dispatchEvent(
-			new InputEvent(
-				'beforeinput', {
-					bubbles: true,
-					inputType: 'insertText',
-					data: text,
-				}
-			)
+			new InputEvent('beforeinput', {
+				bubbles: true,
+				inputType: 'insertText',
+				data: text,
+			})
 		);
 		editor.dispatchEvent(
-			new InputEvent(
-				'input', {
-					bubbles: true,
-					inputType: 'insertText',
-					data: text,
-				}
-			)
+			new InputEvent('input', {
+				bubbles: true,
+				inputType: 'insertText',
+				data: text,
+			})
 		);
 	}
+
 	/* ───────────────────────────── send ─────────────────────────── */
 	async function sendMessage(text) {
 		if (isStreaming()) {
-			return log(
-				'agent is responding; send aborted'
-			);
+			return log('agent is responding; send aborted');
 		}
-		const editor =
-			document.querySelector(
-				CONFIG.input
-			);
+		const editor = document.querySelector(CONFIG.input);
 		if (!editor) {
-			return log(
-				'editor not found'
-			);
+			return log('editor not found');
 		}
-		setEditorText(
-			editor,
-			text
-		);
-		await new Promise((r) =>
-			setTimeout(r, 80)
-		);
+		setEditorText(editor, text);
+		await new Promise((r) => setTimeout(r, 80));
 		if (isStreaming()) {
-			return log(
-				'agent started responding; send aborted'
-			);
+			return log('agent started responding; send aborted');
 		}
-		const btn =
-			document.querySelector(
-				CONFIG.sendButton
-			);
+		const btn = document.querySelector(CONFIG.sendButton);
 		if (
 			btn &&
 			!btn.disabled &&
-			btn.getAttribute(
-				'aria-disabled'
-			) !== 'true'
+			btn.getAttribute('aria-disabled') !== 'true'
 		) {
 			btn.click();
 			return;
 		}
 		editor.dispatchEvent(
-			new KeyboardEvent(
-				'keydown', {
-					key: 'Enter',
-					code: 'Enter',
-					keyCode: 13,
-					which: 13,
-					bubbles: true,
-					cancelable: true,
-				}
-			)
+			new KeyboardEvent('keydown', {
+				key: 'Enter',
+				code: 'Enter',
+				keyCode: 13,
+				which: 13,
+				bubbles: true,
+				cancelable: true,
+			})
 		);
 	}
+
 	/* ───────────────────── quick chat trigger ───────────────────── */
 	function buildQuickButton(source) {
-		const btn =
-			source.cloneNode(true);
-		btn.setAttribute(
-			'aria-label',
-			CONFIG.label
-		);
-		btn.setAttribute(
-			'aria-expanded',
-			'false'
-		);
-		btn.setAttribute(
-			'data-state',
-			'closed'
-		);
-		btn.removeAttribute(
-			'aria-controls'
-		);
-		const span =
-			btn.querySelector('span');
+		const btn = source.cloneNode(true);
+		btn.setAttribute('aria-label', CONFIG.label);
+		btn.setAttribute('aria-expanded', 'false');
+		btn.setAttribute('data-state', 'closed');
+		btn.removeAttribute('aria-controls');
+		const span = btn.querySelector('span');
 		if (span) {
-			const tpl =
-				document.createElement(
-					'template'
-				);
+			const tpl = document.createElement('template');
 			tpl.innerHTML = `
         <svg
           xmlns="http://www.w3.org/2000/svg"
@@ -1091,149 +1138,66 @@ const ENCODED_PROMPTS = {
           class="size-4 flex-none"
           aria-hidden="true">${QUICK_CHAT_ICON}</svg>
       `;
-			span.replaceChildren(
-				tpl.content.firstElementChild
-			);
+			span.replaceChildren(tpl.content.firstElementChild);
 		}
 		return btn;
 	}
 
-	/**
- * Encode a prompt into UTF-8 Base64.
- *
- * @param {string} text
- * @returns {string}
- */
-
-function encodePrompt(text) {
-    if (typeof text !== "string") {
-        throw new TypeError("Prompt must be a string.");
-    }
-
-    const bytes = new TextEncoder().encode(text);
-
-    let binary = "";
-
-    for (const byte of bytes) {
-        binary += String.fromCharCode(byte);
-    }
-
-    return btoa(binary);
-}
-
-/**
- * Decode a UTF-8 Base64 prompt.
- *
- * @param {string} encoded
- * @returns {string}
- */
-
-function decodePrompt(encoded) {
-    if (typeof encoded !== "string") {
-        throw new TypeError("Encoded prompt must be a string.");
-    }
-
-    const binary = atob(encoded);
-    const bytes = Uint8Array.from(
-        binary,
-        character => character.charCodeAt(0)
-    );
-
-    return new TextDecoder().decode(bytes);
-}
-
-
-
 	/* ────────────────────────── mount ───────────────────────────── */
 	function findDisabledButton() {
 		return [
-			...document.querySelectorAll(
-				CONFIG.disabledButton
-			),
-		].find((b) =>
-			b.textContent
-			.trim()
-			.startsWith(
-				CONFIG.disabledTextHint
-			)
-		);
+			...document.querySelectorAll(CONFIG.disabledButton),
+		].find((b) => b.textContent.trim().startsWith(CONFIG.disabledTextHint));
 	}
 
 	function mount() {
 		hideOccluders();
-		const source =
-			document.querySelector(
-				CONFIG.sourceButton
-			);
-		const disabled =
-			findDisabledButton();
+		const source = document.querySelector(CONFIG.sourceButton);
+		const disabled = findDisabledButton();
 		if (!source || !disabled) {
 			return;
 		}
-		disabled.classList.add(
-			HIDDEN_CLASS
-		);
+		disabled.classList.add(HIDDEN_CLASS);
 		if (!quickBtn) {
-			quickBtn =
-				buildQuickButton(
-					source
-				);
-			quickBtn.addEventListener(
-				'click',
-				(e) => {
-					e.stopPropagation();
-					if (isStreaming()) {
-						return;
-					}
-					if (pickerState) {
-						dismissPicker();
-					} else {
-						openPicker();
-					}
+			quickBtn = buildQuickButton(source);
+			quickBtn.addEventListener('click', (e) => {
+				e.stopPropagation();
+				if (isStreaming()) {
+					return;
 				}
-			);
+				if (pickerState) {
+					dismissPicker();
+				} else {
+					openPicker();
+				}
+			});
 		}
 		if (
 			!quickBtn.isConnected ||
-			!disabled.parentElement.contains(
-				quickBtn
-			)
+			!disabled.parentElement.contains(quickBtn)
 		) {
-			disabled.parentElement.insertBefore(
-				quickBtn,
-				disabled.nextSibling
-			);
+			disabled.parentElement.insertBefore(quickBtn, disabled.nextSibling);
 		}
 		applyStreamingState();
 	}
+
 	/* ───────────────────── global listeners ─────────────────────── */
-	document.addEventListener(
-		'keydown',
-		(e) => {
-			if (
-				e.key === 'Escape' &&
-				pickerState
-			) {
-				closePicker();
-			}
+	document.addEventListener('keydown', (e) => {
+		if (e.key === 'Escape' && pickerState) {
+			closePicker();
 		}
-	);
+	});
+
 	new MutationObserver(() => {
-		if (
-			pickerState &&
-			!pickerState.container.isConnected
-		) {
+		if (pickerState && !pickerState.container.isConnected) {
 			pickerState = null;
-			log(
-				'picker container gone — state cleared'
-			);
+			log('picker container gone — state cleared');
 		}
-	}).observe(
-		document.body, {
-			childList: true,
-			subtree: true,
-		}
-	);
+	}).observe(document.body, {
+		childList: true,
+		subtree: true,
+	});
+
 	/* ─────────────────── SPA re-mount loop ──────────────────────── */
 	let scheduled = false;
 	new MutationObserver(() => {
@@ -1246,21 +1210,17 @@ function decodePrompt(encoded) {
 			mount();
 			applyStreamingState();
 		});
-	}).observe(
-		document.body, {
-			childList: true,
-			subtree: true,
-			attributes: true,
-			attributeFilter: [
-				'aria-label',
-				'data-perf-target',
-				'aria-disabled',
-			],
-		}
-	);
+	}).observe(document.body, {
+		childList: true,
+		subtree: true,
+		attributes: true,
+		attributeFilter: ['aria-label', 'data-perf-target', 'aria-disabled'],
+	});
+
 	setInterval(() => {
 		mount();
 		applyStreamingState();
 	}, 250);
+
 	mount();
 })();
