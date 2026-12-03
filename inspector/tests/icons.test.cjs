@@ -35,6 +35,7 @@ const definitions = {
   download: solid.faDownload,
   gear: solid.faGear,
   locate: solid.faLocationDot,
+  'mouse-pointer': solid.faMousePointer,
 };
 let browser;
 
@@ -136,6 +137,7 @@ test('controls use labeled, decorative Font Awesome icons with official paths', 
     ['[data-action="close"]', 'Hide inspector', 'close'],
     ['[data-action="expand-all"]', 'Expand document tree', 'expand-tree'],
     ['.detail-actions [data-action="pick"]', 'Pick an element from the page', 'pick'],
+    ['.detail-actions [data-action="click-element"]', 'Click the selected element', 'mouse-pointer'],
     ['[data-action="visibility"]', 'Toggle selected element visibility', 'eye'],
     ['[data-action="delete-element"]', 'Delete selected element', 'trash'],
     ['[data-action="add-element"]', 'Add an element', 'plus'],

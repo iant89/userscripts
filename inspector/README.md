@@ -6,6 +6,7 @@ A dependency-free, vanilla-JavaScript userscript that injects a floating inspect
 
 - Shadow-DOM UI, dark theme, persistent window geometry, floating drag/resize, four-edge snap previews/docking, collapse, hide/reopen, and viewport-aware placement.
 - Elements tree with selection, a page-target picker with green hover/selection highlights, attribute and text editing, visibility toggle, add element, delete with immediate Undo, and search.
+- **Click** (mouse-pointer button next to Pick): programmatically clicks the selected element. The element is scrolled into view first when needed, then a full pointer and mouse event sequence (`pointerdown`, `mousedown`, `pointerup`, `mouseup`, `click`) is dispatched at the element's center, so listeners that rely on any of those events still fire and default actions such as following a link or submitting a form still happen. A not-rendered element (for example `display: none`) is reported instead of clicked.
 - **Locate** (map-pin button next to Pick): scrolls the selected element into view if needed and flashes a highlight on it for about 2.5 seconds. If the element is behind the inspector, the inspector fades to 50% while it is highlighted.
 - Console output capture where the execution environment permits it, command history, and explicit command execution.
 - Reconstructed live-DOM source viewer with basic safe syntax coloring, a Beautify toggle that indents the HTML, source search, copy, and temporary JSON/text resource viewing.
@@ -40,16 +41,17 @@ For development, the pinned `@fortawesome/free-solid-svg-icons` package supplies
 
 ## Testing
 
-The userscript has no runtime dependencies. To run the browser regression tests, use Node.js 20 or later:
+The userscript has no runtime dependencies. To run the browser regression tests, use Node.js 20 or later and provision a headless Chromium with the bundled setup script (it extracts Chromium from the `@sparticuz/chromium` devDependency, so no browser CDN download is needed):
 
 ```sh
 cd inspector
 npm ci
-npx playwright install chromium
+scripts/setup-browser.sh
+source "$TMPDIR/web-inspector-browser-env.sh"   # sets PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH (+ lib path)
 npm test
 ```
 
-To use an existing Chromium executable instead, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` when running `npm test`.
+The script is idempotent and verifies every step; re-running on a healthy setup does nothing. It honours a pre-provisioned `PLAYWRIGHT_CHROMIUM` binary, and falls back to Playwright's managed Chromium download when its CDN is reachable. To use an existing Chromium executable instead, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` (and, for a Chromium that needs its bundled NSS libs, `LD_LIBRARY_PATH`) when running `npm test`.
 
 ## Important limitations
 
