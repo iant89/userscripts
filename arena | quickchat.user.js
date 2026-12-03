@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Arena · Quick Chat
 // @namespace    https://arena.ai/
-// @version      2.0.0
-// @description  Replaces the disabled "Model" button with a Quick Chat button that opens the prompt picker in the chat region.
+// @version      2.1.0
+// @description  Replaces the disabled "Model" button with a Quick Chat button that opens the prompt picker in place of the chat panel.
 // @match        https://arena.ai/agent/*
 // @run-at       document-idle
 // @grant        none
@@ -19,7 +19,10 @@
     input: '.tiptap.ProseMirror[contenteditable="true"]',
     sendButton: 'button[data-perf-target="send"][aria-label="Send message"]',
     stopButton: 'button[data-perf-target="send"][aria-label="Stop generating"]',
-    pickerContainer: '.mx-auto.w-full.max-w-3xl',
+
+    // The chat panel to hide + replace with the picker.
+    // Selector keys on two very distinctive classes so it survives Tailwind shuffles.
+    pickerContainer: 'div[class*="rounded-[14px]"][class*="rounded-t-none"]',
 
     label: 'Quick Chat',
     streamingHint: 'Waiting for the agent to finish…',
@@ -28,7 +31,6 @@
     noChangesText: 'No Changes',
     noChangesClassHints: ['h-[26px]', 'shrink-0'],
 
-    // Prompt items. `category` is required for grouping (contiguous runs).
     phrases: [
       { label: 'Next Step',  category: 'Progress',
         text: 'Continue, with the next unfinished step.',
@@ -45,14 +47,12 @@
     ],
   };
 
-  /* ────────────────────── PICKER OPTIONS ──────────────────────── *
-   * Mirrors ShowPromptPickerOptions. Override per-call if needed.   *
-   * ────────────────────────────────────────────────────────────── */
+  /* ────────────────────── PICKER OPTIONS ──────────────────────── */
   const PICKER_OPTIONS = {
-    title: CONFIG.label,          // "Quick Chat"
-    maxListHeight: 320,           // matches picker default
+    title: CONFIG.label,
+    maxListHeight: 320,
     groupByCategory: true,
-    stickyCategories: false,      // matches picker default
+    stickyCategories: false,
   };
 
   /* ─────────────────────── PROMPTS ────────────────────────────── *
@@ -132,7 +132,7 @@
 
   /* ─────────────────────────── state ──────────────────────────── */
   let quickBtn = null;
-  let pickerState = null;   // { container, savedChildren, host }
+  let pickerState = null;   // { container, host }
 
   /* ─────────────── hide "no changes" / diff badges ────────────── */
   function hideOccluders() {
@@ -140,9 +140,7 @@
       if (el.childElementCount !== 0) return;
       if (el.textContent.trim() !== CONFIG.noChangesText) return;
       if (!CONFIG.noChangesClassHints.every((c) => el.classList.contains(c))) return;
-      if (!el.classList.contains(HIDDEN_CLASS)) {
-        el.classList.add(HIDDEN_CLASS);
-      }
+      el.classList.add(HIDDEN_CLASS);
     });
     document.querySelectorAll(CONFIG.diffButton).forEach((el) => {
       el.classList.add(HIDDEN_CLASS);
@@ -202,9 +200,7 @@
     return tpl.content.firstElementChild;
   }
 
-  /* ─────────────── picker row builders (helpers) ──────────────── *
-   * The picker calls buildItem(item, idx) and buildCategoryRow().  *
-   * ────────────────────────────────────────────────────────────── */
+  /* ─────────────── picker row builders (helpers) ──────────────── */
   function buildItem(item, idx) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -261,10 +257,7 @@
   document.head.appendChild(styleEl);
 
   /* ═══════════════════════════════════════════════════════════════ *
-   *  showPromptPicker(options)                                    *
-   *  Ported from TS. Returns Promise<PromptPickerResult>.         *
-   *  { item, dismissedBy: 'selection'|'escape'|'close-button'|     *
-   *                       'backdrop' }                            *
+   *  showPromptPicker(options) — ported from TS                   *
    * ═══════════════════════════════════════════════════════════════ */
   function showPromptPicker(options = {}) {
     const {
@@ -394,16 +387,13 @@
 
     closeSourceIfOpen();
 
-    const savedChildren = [...container.children].map((node) => {
-      node.classList.add(HIDDEN_CLASS);
-      return node;
-    });
-
+    // Hide the chat panel in place, drop the picker host as its next sibling.
+    container.classList.add(HIDDEN_CLASS);
     const host = document.createElement('div');
     host.id = 'quickchat-picker-host';
-    container.appendChild(host);
+    container.parentElement.insertBefore(host, container.nextSibling);
 
-    pickerState = { container, savedChildren, host };
+    pickerState = { container, host };
 
     quickBtn?.setAttribute('aria-expanded', 'true');
     quickBtn?.setAttribute('data-state', 'open');
@@ -423,9 +413,6 @@
     }
   }
 
-  // Ask the picker to close itself (via its own Escape handler) so its
-  // promise resolves cleanly. Do NOT call closePicker() directly from
-  // outside openPicker — that leaves the promise hanging.
   function dismissPicker() {
     if (!pickerState) return;
     document.dispatchEvent(new KeyboardEvent('keydown', {
@@ -436,12 +423,10 @@
 
   function closePicker() {
     if (!pickerState) return;
-    const { container, savedChildren, host } = pickerState;
+    const { container, host } = pickerState;
 
-    if (host.parentElement === container) container.removeChild(host);
-    savedChildren.forEach((node) => {
-      if (node.isConnected) node.classList.remove(HIDDEN_CLASS);
-    });
+    if (host.parentElement) host.remove();
+    if (container.isConnected) container.classList.remove(HIDDEN_CLASS);
 
     pickerState = null;
     quickBtn?.setAttribute('aria-expanded', 'false');
@@ -559,9 +544,6 @@
 
   /* ───────────────────── global listeners ─────────────────────── */
   document.addEventListener('keydown', (e) => {
-    // Fallback: picker catches Escape in capture phase, so this usually
-    // never fires — but if the picker somehow unmounted first, still
-    // clean up UI rather than leaving a ghost host div.
     if (e.key === 'Escape' && pickerState) closePicker();
   });
 
