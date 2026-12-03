@@ -9,6 +9,20 @@
 // ==/UserScript==
 (function() {
 	'use strict';
+
+	['gesturestart', 'gesturechange','gestureend'].forEach(type => {
+		document.addEventListener(type, e => e.preventDefault(), { passive: false });
+	});
+
+
+const ENCODED_PROMPTS = {
+		'ROADMAP_RECONCILIATION': 'UGVyZm9ybSBhIFJvYWRtYXAgUmVjb25jaWxpYXRpb24gQXVkaXQgb2YgdGhpcyBwcm9qZWN0LiAgWW91ciBnb2FsIGlzIHRvIGRldGVybWluZSB0aGUgcHJvamVjdOKAmXMgYWN0dWFsIGltcGxlbWVudGF0aW9uIHN0YXRlIGFuZCByZWJ1aWxkIFJPQURNQVAubWQgc28gdGhhdCBpdCBhY2N1cmF0ZWx5IHJlZmxlY3RzIHdoYXQgaGFzIGJlZW4gY29tcGxldGVkLCB3aGF0IHJlbWFpbnMsIHdoYXQgaXMgYmxvY2tlZCwgYW5kIHdoYXQgc2hvdWxkIGhhcHBlbiBuZXh0LiAgMS4gQXVkaXQgdGhlIEV4aXN0aW5nIFByb2plY3QgIFRob3JvdWdobHkgaW5zcGVjdCB0aGUgY29kZWJhc2UsIGRvY3VtZW50YXRpb24sIGNvbmZpZ3VyYXRpb24sIHRlc3RzLCBzY3JpcHRzLCBpc3N1ZXMsIFRPRE9zLCBhbmQgZXhpc3RpbmcgUk9BRE1BUC5tZC4gIERvIG5vdCBhc3N1bWUgdGhhdCBkb2N1bWVudGF0aW9uIG9yIHJvYWRtYXAgaXRlbXMgYXJlIGNvcnJlY3QuIFRyZWF0IHRoZSBjb2RlYmFzZSBhcyB0aGUgcHJpbWFyeSBzb3VyY2Ugb2YgdHJ1dGggYW5kIHZlcmlmeSBjbGFpbXMgYWdhaW5zdCB0aGUgYWN0dWFsIGltcGxlbWVudGF0aW9uLiAgMi4gSWRlbnRpZnkgR2FwcyAgRmluZCBhbmQgZG9jdW1lbnQ6ICAqIE1pc3NpbmcgcmVxdWlyZW1lbnRzICogUGFydGlhbGx5IGltcGxlbWVudGVkIHJlcXVpcmVtZW50cyAqIEltcGxlbWVudGVkIGJ1dCB1bnZlcmlmaWVkIGZ1bmN0aW9uYWxpdHkgKiBNaXNzaW5nIHRlc3RzICogTWlzc2luZyBlcnJvciBoYW5kbGluZyAqIE1pc3NpbmcgZWRnZSBjYXNlcyAqIEZhaWx1cmUgYW5kIHJlY292ZXJ5IHNjZW5hcmlvcyAqIFNlY3VyaXR5IG9yIHJlbGlhYmlsaXR5IGdhcHMgKiBBcmNoaXRlY3R1cmFsIGluY29uc2lzdGVuY2llcyAqIERlYWQgb3Igb2Jzb2xldGUgcm9hZG1hcCBpdGVtcyAqIFJlcXVpcmVtZW50cyB0aGF0IGNvbmZsaWN0IHdpdGggdGhlIGN1cnJlbnQgaW1wbGVtZW50YXRpb24gKiBVbmRvY3VtZW50ZWQgZnVuY3Rpb25hbGl0eSBhbHJlYWR5IHByZXNlbnQgaW4gdGhlIGNvZGViYXNlICAzLiBBdWRpdCBEZXBlbmRlbmNpZXMgYW5kIEJsb2NrZXJzICBJZGVudGlmeTogICogRGVwZW5kZW5jeSBib3R0bGVuZWNrcyAqIFRhc2tzIGJsb2NrZWQgYnkgdW5maW5pc2hlZCBmb3VuZGF0aW9uYWwgd29yayAqIEluY29ycmVjdCBpbXBsZW1lbnRhdGlvbiBvcmRlcmluZyAqIEV4dGVybmFsIGRlcGVuZGVuY2llcyB0aGF0IGNyZWF0ZSByaXNrICogQXJjaGl0ZWN0dXJhbCBwcmVyZXF1aXNpdGVzICogVGFza3MgdGhhdCBzaG91bGQgYmUgY29tcGxldGVkIGJlZm9yZSBvdGhlciByb2FkbWFwIGl0ZW1zICBEZXRlcm1pbmUgdGhlIHByb2plY3TigJlzIGNyaXRpY2FsIHBhdGggd2hlcmUgcG9zc2libGUuICA0LiBBdWRpdCBTY29wZSAgTG9vayBmb3Igc2NvcGUgY3JlZXAgYW5kIGRpc3Rpbmd1aXNoIGJldHdlZW46ICAqIENvcmUgcmVxdWlyZW1lbnRzICogUmVxdWlyZWQgc3VwcG9ydGluZyB3b3JrICogSW1wb3J0YW50IGltcHJvdmVtZW50cyAqIE5pY2UtdG8taGF2ZSBmZWF0dXJlcyAqIEV4cGVyaW1lbnRhbCBpZGVhcyAqIFdvcmsgdGhhdCBzaG91bGQgZXhwbGljaXRseSByZW1haW4gb3V0IG9mIHNjb3BlICBEbyBub3QgYmxpbmRseSBhZGQgZXZlcnkgZGlzY292ZXJlZCBpZGVhIHRvIHRoZSByb2FkbWFwLiAgNS4gVmVyaWZ5IENvbXBsZXRpb24gIEZvciBlYWNoIGV4aXN0aW5nIHJvYWRtYXAgaXRlbSwgZGV0ZXJtaW5lIGl0cyBhY3R1YWwgc3RhdHVzLiAgVXNlIHN0YXR1c2VzIHN1Y2ggYXM6ICAqIFBMQU5ORUQgKiBJTl9QUk9HUkVTUyAqIFBBUlRJQUwgKiBJTVBMRU1FTlRFRCAqIFRFU1RFRCAqIFZFUklGSUVEICogQkxPQ0tFRCAqIE9CU09MRVRFICBEbyBub3QgbWFyayBmdW5jdGlvbmFsaXR5IGFzIGNvbXBsZXRlIG1lcmVseSBiZWNhdXNlIHJlbGF0ZWQgY29kZSBleGlzdHMuIExvb2sgZm9yIGV2aWRlbmNlIHRoYXQgdGhlIGJlaGF2aW9yIGFjdHVhbGx5IHdvcmtzLiAgNi4gUmVjb25jaWxlIHRoZSBSb2FkbWFwICBBZnRlciBjb21wbGV0aW5nIHRoZSBhdWRpdCwgcmVidWlsZCBST0FETUFQLm1kIGZyb20gdGhlIHByb2plY3TigJlzIGFjdHVhbCBzdGF0ZS4gIFRoZSBuZXcgcm9hZG1hcCBzaG91bGQ6ICAqIFJlbW92ZSBvYnNvbGV0ZSB3b3JrICogQ29ycmVjdCBpbmFjY3VyYXRlIGFzc3VtcHRpb25zICogQWRkIGdlbnVpbmVseSBtaXNzaW5nIHJlcXVpcmVtZW50cyAqIEluY2x1ZGUgaW1wb3J0YW50IGVkZ2UtY2FzZSBhbmQgdmVyaWZpY2F0aW9uIHdvcmsgKiBSZXNvbHZlIGRlcGVuZGVuY3kgb3JkZXJpbmcgKiBTZXBhcmF0ZSBmb3VuZGF0aW9uYWwgd29yayBmcm9tIGZlYXR1cmUgd29yayAqIFByaW9yaXRpemUgY3JpdGljYWwgYmxvY2tlcnMgKiBQcmV2ZW50IHVubmVjZXNzYXJ5IHNjb3BlIGV4cGFuc2lvbiAqIENsZWFybHkgZGVmaW5lIHdoYXQg4oCcZG9uZeKAnSBtZWFucyBmb3IgbWFqb3IgbWlsZXN0b25lcyAgT3JnYW5pemUgdGhlIHJvYWRtYXAgaW50byBsb2dpY2FsIHBoYXNlcyBiYXNlZCBvbiBkZXBlbmRlbmNpZXMgYW5kIGltcGxlbWVudGF0aW9uIHByaW9yaXR5IHJhdGhlciB0aGFuIHNpbXBseSBwcmVzZXJ2aW5nIHRoZSBleGlzdGluZyBvcmRlci4gIDcuIERvIE5vdCBIaWRlIFByb2JsZW1zICBJZiB0aGUgcHJvamVjdCBoYXMgYXJjaGl0ZWN0dXJhbCBwcm9ibGVtcywgaW5jb21wbGV0ZSBmZWF0dXJlcywgY29udHJhZGljdG9yeSByZXF1aXJlbWVudHMsIG9yIHNpZ25pZmljYW50IHRlY2huaWNhbCBkZWJ0LCBleHBsaWNpdGx5IHN1cmZhY2UgdGhlbS4gIERvIG5vdCBtb2RpZnkgdGhlIHJvYWRtYXAgc2ltcGx5IHRvIG1ha2UgdGhlIHByb2plY3QgYXBwZWFyIG1vcmUgY29tcGxldGUuICBUaGUgb2JqZWN0aXZlIGlzIGFjY3VyYWN5LCBub3Qgb3B0aW1pc20uICA4LiBGaW5hbCBEZWxpdmVyYWJsZXMgIFByb3ZpZGU6ICAxLiBBIGNvbmNpc2UgUm9hZG1hcCBSZWNvbmNpbGlhdGlvbiBBdWRpdCBzdW1tYXJpemluZyB0aGUgcHJvamVjdOKAmXMgY3VycmVudCBzdGF0ZS4gMi4gQSBsaXN0IG9mIHNpZ25pZmljYW50IGZpbmRpbmdzIGdyb3VwZWQgYnk6ICAgICAqIE1pc3NpbmcgUmVxdWlyZW1lbnRzICAgICAqIEluY29tcGxldGUgV29yayAgICAgKiBVbnZlcmlmaWVkIFdvcmsgICAgICogRWRnZSBDYXNlcyAgICAgKiBEZXBlbmRlbmN5IEJvdHRsZW5lY2tzICAgICAqIFNjb3BlIENyZWVwICAgICAqIFRlY2huaWNhbCBEZWJ0IC8gUmlza3MgMy4gQSBzdW1tYXJ5IG9mIHdoYXQgY2hhbmdlZCBmcm9tIHRoZSBwcmV2aW91cyByb2FkbWFwLiA0LiBBIGNvbXBsZXRlbHkgcmVidWlsdCBST0FETUFQLm1kLiAgVGhlIHJlYnVpbHQgcm9hZG1hcCBtdXN0IGJlIGdyb3VuZGVkIGluIGV2aWRlbmNlIGZyb20gdGhlIGFjdHVhbCBjb2RlYmFzZSBhbmQgc2hvdWxkIHJlcHJlc2VudCB0aGUgbW9zdCByZWFsaXN0aWMgcGF0aCBmcm9tIHRoZSBwcm9qZWN04oCZcyBjdXJyZW50IHN0YXRlIHRvIGEgcHJvZHVjdGlvbi1yZWFkeSBpbXBsZW1lbnRhdGlvbi4=',
+
+	};
+
+
+
+
 	/* ─────────────────────────── CONFIG ─────────────────────────── */
 	const CONFIG = {
 		disabledButton: 'button[aria-disabled="true"][data-slot="tooltip-trigger"]',
@@ -29,8 +43,10 @@
 				category: '',
 				icon: 'zap',
 				label: 'Continue',
-				description: 'Starts the next step.',
-				prompt: 'Continue, with the next unfinished step.',
+				description: 'Starts work on the next item in this phase.',
+				prompt: 'Inspect the current codebase and ROADMAP.md, find the next unchecked item in the current phase, then start implementing it completly.',
+
+//find the next unchecked item in the current phase, and implement it completely before moving on.
 			},
 			{
 				category: 'Debugging & Troubleshooting',
@@ -53,6 +69,8 @@
 				description: 'Traces code line by line.',
 				prompt: 'Walk through this function line by line with [sample input] and show me where the state diverges from [expected output].',
 			},
+
+
 			{
 				category: 'Refactoring & Code Review',
 				icon: 'git-compare',
@@ -192,6 +210,14 @@
 				label: 'Insert prerequisite phase',
 				description: 'Adds a setup or refactor phase before an existing one.',
 				prompt: 'Insert a new prerequisite phase before Phase [X] in ROADMAP.md to handle [prep work/refactor], and renumber all subsequent phases accordingly.',
+				inputFields: true,
+			},
+			{
+				category: 'Audits',
+				icon: 'LAYOUT_LIST',
+				label: 'Roadmap Reconciliation Audit',
+				description: 'Audit the codebase against its roadmap and requirements, identify missing or incomplete work, edge cases, unverified tasks, dependency bottlenecks, obsolete requirements, and scope creep, then rebuild ROADMAP.md based on the project’s actual state.',
+				prompt: decodePrompt(ENCODED_PROMPTS.ROADMAP_RECONCILIATION),
 			},
 		],
 	};
@@ -199,14 +225,17 @@
 	const PICKER_OPTIONS = {
 		title: CONFIG.label,
 		maxListHeight: 320,
+		minListHeight: 320,
 		groupByCategory: true,
-		stickyCategories: false,
+		stickyCategories: true,
 	};
 	/* ─────────────────────── PROMPTS ────────────────────────────── *
 	 * The picker references `PROMPTS` directly. Alias to config.
 	 * ────────────────────────────────────────────────────────────── */
 	const PROMPTS = CONFIG.phrases;
 	/* ─────────────────────────── ICONS ──────────────────────────── */
+
+	// download icons from https://lucide.dev/icons/
 	const ICONS = {
 		github: `
       <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/>
@@ -224,6 +253,14 @@
       <path d="M13 6h3a2 2 0 0 1 2 2v7"/>
       <line x1="6" x2="6" y1="9" y2="21"/>
     `,
+		LAYOUT_LIST: '
+			<rect width="7" height="7" x="3" y="3" rx="1"/>
+			<rect width="7" height="7" x="3" y="14" rx="1"/>
+			<path d="M14 4h7"/>
+			<path d="M14 9h7"/>
+			<path d="M14 15h7"/>
+			<path d="M14 20h7"/>
+		',
 		workflow: `
       <rect width="8" height="8" x="3" y="3" rx="2"/>
       <path d="M7 11v4a2 2 0 0 0 2 2h4"/>
@@ -233,6 +270,17 @@
       <polyline points="16 18 22 12 16 6"/>
       <polyline points="8 6 2 12 8 18"/>
     `,
+		APP: '
+			<path d="M14 21H4C2.89543 21 2 20.1046 2 19V5C2 3.89543 2.89543 3 4 3H20C21.1046 3 22 3.89543 22 5V15" stroke="currentColor" stroke-linecap="round" />
+			<path d="M2 7L22 7" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+			<path d="M5 5.01L5.01 4.99889" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+			<path d="M8 5.01L8.01 4.99889" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+			<path d="M11 5.01L11.01 4.99889" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+			<path fill-rule="evenodd" clip-rule="evenodd" d="M22.0822 18.3651C22.576 18.6689 22.5457 19.4082 22.0371 19.4658L19.4705 19.7568L18.3193 22.0691C18.0911 22.5273 17.386 22.3029 17.2695 21.735L16.0142 15.619C15.9157 15.139 16.3471 14.837 16.7644 15.0937L22.0822 18.3651Z" stroke="currentColor" />',
+		IMAGE: '
+			<path d="M21 3.6V20.4C21 20.7314 20.7314 21 20.4 21H3.6C3.26863 21 3 20.7314 3 20.4V3.6C3 3.26863 3.26863 3 3.6 3H20.4C20.7314 3 21 3.26863 21 3.6Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+			<path d="M3 16L10 13L21 18" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />
+			<path d="M16 10C14.8954 10 14 9.10457 14 8C14 6.89543 14.8954 6 16 6C17.1046 6 18 6.89543 18 8C18 9.10457 17.1046 10 16 10Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" />',
 		terminal: `
       <polyline points="4 17 10 11 4 5"/>
       <line x1="12" x2="20" y1="19" y2="19"/>
@@ -264,6 +312,12 @@
       <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>
     `,
 	};
+
+	
+
+
+
+
 	const QUICK_CHAT_ICON = `
     <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
     <path d="M8 10h.01"/>
@@ -480,11 +534,12 @@
 		const label = document.createElement('span');
 		label.className = 'min-w-0 flex-1';
 		label.textContent = category;
-		const count = document.createElement('span');
-		count.className =
-			'text-[10px] font-normal normal-case tracking-normal text-text-muted';
-		count.textContent = String(items.length);
-		header.append(chevron, label, count);
+		
+		//const count = document.createElement('span');
+		//count.className = 'text-[10px] font-normal normal-case tracking-normal text-text-muted';
+		//count.textContent = String(items.length);
+		//header.append(chevron, label, count);
+		header.append(chevron, label);
 		const content = document.createElement('div');
 		content.id = contentId;
 		content.setAttribute('role', 'presentation');
@@ -608,6 +663,8 @@
 		list.setAttribute('role', 'listbox');
 		list.setAttribute('aria-label', title);
 		list.style.maxHeight = `${maxListHeight}px`;
+		list.style.minHeight = `${maxListHeight}px`;
+
 		list.className =
 			'border-border-faint bg-surface-primary mx-3 mb-3 ' +
 			'overflow-y-auto overscroll-contain rounded-md border ' +
@@ -1040,6 +1097,53 @@
 		}
 		return btn;
 	}
+
+	/**
+ * Encode a prompt into UTF-8 Base64.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+
+function encodePrompt(text) {
+    if (typeof text !== "string") {
+        throw new TypeError("Prompt must be a string.");
+    }
+
+    const bytes = new TextEncoder().encode(text);
+
+    let binary = "";
+
+    for (const byte of bytes) {
+        binary += String.fromCharCode(byte);
+    }
+
+    return btoa(binary);
+}
+
+/**
+ * Decode a UTF-8 Base64 prompt.
+ *
+ * @param {string} encoded
+ * @returns {string}
+ */
+
+function decodePrompt(encoded) {
+    if (typeof encoded !== "string") {
+        throw new TypeError("Encoded prompt must be a string.");
+    }
+
+    const binary = atob(encoded);
+    const bytes = Uint8Array.from(
+        binary,
+        character => character.charCodeAt(0)
+    );
+
+    return new TextDecoder().decode(bytes);
+}
+
+
+
 	/* ────────────────────────── mount ───────────────────────────── */
 	function findDisabledButton() {
 		return [
