@@ -275,6 +275,7 @@
     "download": [448,512,"M256 32c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 210.7-41.4-41.4c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3l96 96c12.5 12.5 32.8 12.5 45.3 0l96-96c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L256 242.7 256 32zM64 320c-35.3 0-64 28.7-64 64l0 32c0 35.3 28.7 64 64 64l320 0c35.3 0 64-28.7 64-64l0-32c0-35.3-28.7-64-64-64l-46.9 0-56.6 56.6c-31.2 31.2-81.9 31.2-113.1 0L110.9 320 64 320zm304 56a24 24 0 1 1 0 48 24 24 0 1 1 0-48z"],
     "gear": [512,512,"M195.1 9.5C198.1-5.3 211.2-16 226.4-16l59.8 0c15.2 0 28.3 10.7 31.3 25.5L332 79.5c14.1 6 27.3 13.7 39.3 22.8l67.8-22.5c14.4-4.8 30.2 1.2 37.8 14.4l29.9 51.8c7.6 13.2 4.9 29.8-6.5 39.9L447 233.3c.9 7.4 1.3 15 1.3 22.7s-.5 15.3-1.3 22.7l53.4 47.5c11.4 10.1 14 26.8 6.5 39.9l-29.9 51.8c-7.6 13.1-23.4 19.2-37.8 14.4l-67.8-22.5c-12.1 9.1-25.3 16.7-39.3 22.8l-14.4 69.9c-3.1 14.9-16.2 25.5-31.3 25.5l-59.8 0c-15.2 0-28.3-10.7-31.3-25.5l-14.4-69.9c-14.1-6-27.2-13.7-39.3-22.8L73.5 432.3c-14.4 4.8-30.2-1.2-37.8-14.4L5.8 366.1c-7.6-13.2-4.9-29.8 6.5-39.9l53.4-47.5c-.9-7.4-1.3-15-1.3-22.7s.5-15.3 1.3-22.7L12.3 185.8c-11.4-10.1-14-26.8-6.5-39.9L35.7 94.1c7.6-13.2 23.4-19.2 37.8-14.4l67.8 22.5c12.1-9.1 25.3-16.7 39.3-22.8L195.1 9.5zM256.3 336a80 80 0 1 0 -.6-160 80 80 0 1 0 .6 160z"],
     "locate": [384,512,"M0 188.6C0 84.4 86 0 192 0S384 84.4 384 188.6c0 119.3-120.2 262.3-170.4 316.8-11.8 12.8-31.5 12.8-43.3 0-50.2-54.5-170.4-197.5-170.4-316.8zM192 256a64 64 0 1 0 0-128 64 64 0 1 0 0 128z"],
+    "mouse-pointer": [448,512,"M77.3 2.5c8.1-4.1 17.9-3.2 25.1 2.3l320 239.9c8.3 6.2 11.6 17 8.4 26.8s-12.4 16.4-22.8 16.4l-152.3 0 88.9 177.7c7.9 15.8 1.5 35-14.3 42.9s-35 1.5-42.9-14.3l-88.9-177.7-91.3 121.8c-6.2 8.3-17 11.6-26.8 8.4S64 434.3 64 424L64 24c0-9.1 5.1-17.4 13.3-21.5z"],
   };
   // END GENERATED FONT AWESOME DATA
   function faIcon(name) {
@@ -382,7 +383,7 @@
         <main class="content">
           <section class="panel active" data-panel="elements"><div class="columns">
             <div class="treepane"><div class="subhead">Document tree <span class="spacer"></span><button data-action="expand-all" title="Expand document tree" aria-label="Expand document tree">${faIcon('expand-tree')}</button></div><div class="tree" id="tree"></div></div>
-            <div class="detailpane"><div class="subhead" id="selected-label">No element selected</div><div class="detail-actions"><button data-action="pick" title="Click or drag to pick an element from the page" aria-label="Pick an element from the page">${faIcon('pick')}</button><button data-action="locate-element" title="Locate: scroll to the selected element and highlight it" aria-label="Locate selected element on the page">${faIcon('locate')}</button><button data-action="visibility" title="Toggle selected element visibility" aria-label="Toggle selected element visibility">${faIcon('eye')}</button><button data-action="delete-element" title="Delete selected element (Undo available)" aria-label="Delete selected element">${faIcon('trash')}</button><button data-action="add-element" title="Add an element" aria-label="Add an element">${faIcon('plus')}</button><button data-action="refresh-element" title="Refresh selected element" aria-label="Refresh selected element">${faIcon('refresh')}</button></div>
+            <div class="detailpane"><div class="subhead" id="selected-label">No element selected</div><div class="detail-actions"><button data-action="pick" title="Click or drag to pick an element from the page" aria-label="Pick an element from the page">${faIcon('pick')}</button><button data-action="click-element" title="Click: programmatically click the selected element" aria-label="Click the selected element">${faIcon('mouse-pointer')}</button><button data-action="locate-element" title="Locate: scroll to the selected element and highlight it" aria-label="Locate selected element on the page">${faIcon('locate')}</button><button data-action="visibility" title="Toggle selected element visibility" aria-label="Toggle selected element visibility">${faIcon('eye')}</button><button data-action="delete-element" title="Delete selected element (Undo available)" aria-label="Delete selected element">${faIcon('trash')}</button><button data-action="add-element" title="Add an element" aria-label="Add an element">${faIcon('plus')}</button><button data-action="refresh-element" title="Refresh selected element" aria-label="Refresh selected element">${faIcon('refresh')}</button></div>
               <div class="scroll" id="details"><div class="empty">Select an element in the tree or use Pick Target.</div></div>
             </div>
           </div></section>
@@ -820,6 +821,40 @@
       };
       frame();
       setStatus(`Located ${name}${scrolled ? ' (scrolled into view)' : ''}${faded ? ' · inspector faded while it is highlighted' : ''}`);
+    }
+    // Click: programmatically click the selected element. A full pointer and
+    // mouse event sequence is dispatched at the element's center so listeners
+    // that rely on any of those events still fire, and default actions such as
+    // following a link or submitting a form still happen. The element is
+    // scrolled into view first when it is outside the viewport.
+    async function clickElement() {
+      const el = stateLocal.selected;
+      if (!el?.isConnected) return setStatus('Select an element first');
+      stopLocate();
+      const run = locateRun, name = elementDescription(el);
+      if (!el.getClientRects().length) return setStatus(`${name} is not rendered (for example display: none), so it cannot be clicked`);
+      const rect = el.getBoundingClientRect(), view = visibleViewport();
+      const fits = rect.width <= view.right - view.left && rect.height <= view.bottom - view.top;
+      const inside = rect.left >= view.left && rect.right <= view.right && rect.top >= view.top && rect.bottom <= view.bottom;
+      let scrolled = false;
+      if (!rectsOverlap(rect, view) || (fits && !inside)) {
+        const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+        setStatus(`Scrolling to ${name} to click it…`);
+        el.scrollIntoView({ block: 'center', inline: 'center', behavior: smooth ? 'smooth' : 'auto' });
+        if (!(await settled(el, run))) return;
+        scrolled = true;
+      }
+      const r = el.getBoundingClientRect();
+      const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
+      const base = { bubbles: true, cancelable: true, composed: true, view: executionWindow, button: 0, detail: 1, clientX: x, clientY: y };
+      const Pointer = typeof executionWindow.PointerEvent === 'function' ? executionWindow.PointerEvent : null;
+      const send = (Ctor, type, extra) => el.dispatchEvent(new Ctor(type, Object.assign({}, base, extra)));
+      if (Pointer) send(Pointer, 'pointerdown', { buttons: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true });
+      send(executionWindow.MouseEvent, 'mousedown', { buttons: 1 });
+      if (Pointer) send(Pointer, 'pointerup', { buttons: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true });
+      send(executionWindow.MouseEvent, 'mouseup', { buttons: 0 });
+      send(executionWindow.MouseEvent, 'click');
+      setStatus(`Clicked ${name}${scrolled ? ' (scrolled into view first)' : ''} at ${x},${y}`);
     }
     function updateSelectionHighlight() {
       // The locate flash replaces the selection outline while it runs.
@@ -1804,6 +1839,7 @@
         case 'pick': startPicker();break;
         case 'visibility': toggleVisibility();break;
         case 'locate-element': locateElement();break;
+        case 'click-element': clickElement();break;
         case 'delete-element': deleteElement();break;
         case 'add-element': addElementDialog();break;
         case 'refresh-element': renderDetails();renderTree();break;
