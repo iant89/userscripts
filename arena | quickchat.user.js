@@ -1,256 +1,246 @@
 // ==UserScript==
 // @name         Arena · Quick Chat
 // @namespace    https://arena.ai/
-// @version      2.1.0
+// @version      2.2.0
 // @description  Replaces the disabled "Model" button with a Quick Chat button that opens the prompt picker in place of the chat panel.
 // @match        https://arena.ai/agent/*
 // @run-at       document-idle
 // @grant        none
 // ==/UserScript==
-
-(function () {
-  'use strict';
-
-  /* ─────────────────────────── CONFIG ─────────────────────────── */
-  const CONFIG = {
-    disabledButton: 'button[aria-disabled="true"][data-slot="tooltip-trigger"]',
-    disabledTextHint: 'Model',
-    sourceButton: 'button[role="combobox"][aria-label="Mode"]',
-    input: '.tiptap.ProseMirror[contenteditable="true"]',
-    sendButton: 'button[data-perf-target="send"][aria-label="Send message"]',
-    stopButton: 'button[data-perf-target="send"][aria-label="Stop generating"]',
-
-    // The chat panel to hide + replace with the picker.
-    // Selector keys on two very distinctive classes so it survives Tailwind shuffles.
-    pickerContainer: 'div[class*="rounded-[14px]"][class*="rounded-t-none"]',
-
-    label: 'Quick Chat',
-    streamingHint: 'Waiting for the agent to finish…',
-
-    diffButton: 'button[aria-label^="Open diff with"]',
-    noChangesText: 'No Changes',
-    noChangesClassHints: ['h-[26px]', 'shrink-0'],
-
-    phrases: [
-        {
-    category: '',
-    icon: 'zap',
-    label: 'Continue',
-    description: 'Starts the next step.',
-    prompt: 'Continue, with the next unfinished step.',
-  },
-  {
-    category: 'Debugging & Troubleshooting',
-    icon: 'search',
-    label: 'Find the root cause',
-    description: 'Lists top 3 error causes and checks.',
-    prompt: 'What is the root cause of this error? Give me the 3 most likely reasons ranked by probability, plus a quick command or log to confirm each.',
-  },
-  {
-    category: 'Debugging & Troubleshooting',
-    icon: 'bug',
-    label: 'Minimal fix only',
-    description: 'Fixes bugs with the smallest diff.',
-    prompt: 'Fix this bug with the smallest possible diff. Do not refactor unrelated code or change the public function signature.',
-  },
-  {
-    category: 'Debugging & Troubleshooting',
-    icon: 'git-commit-vertical',
-    label: 'Rubber-duck walkthrough',
-    description: 'Traces code line by line.',
-    prompt: 'Walk through this function line by line with [sample input] and show me where the state diverges from [expected output].',
-  },
-  {
-    category: 'Refactoring & Code Review',
-    icon: 'git-compare',
-    label: 'Spot edge cases',
-    description: 'Finds bugs, security flaws, and edge cases.',
-    prompt: 'Review this code strictly for bugs, race conditions, security flaws, and edge cases. Skip style nitpicks.',
-  },
-  {
-    category: 'Refactoring & Code Review',
-    icon: 'sparkles',
-    label: 'Clean up safely',
-    description: 'Improves readability without changing behavior.',
-    prompt: 'Refactor this for readability without changing its behavior. Keep the exact same inputs and outputs.',
-  },
-  {
-    category: 'Refactoring & Code Review',
-    icon: 'zap',
-    label: 'Check complexity',
-    description: 'Checks time/space complexity and optimizations.',
-    prompt: 'What is the time and space complexity of this block, and how can I optimize it for larger inputs?',
-  },
-  {
-    category: 'Testing & Edge Cases',
-    icon: 'file-code',
-    label: 'Test expected behavior',
-    description: 'Generates unit tests and boundary cases.',
-    prompt: 'Write unit tests using [framework] for a function that should [expected behavior]. Include happy path, null/empty inputs, and boundary cases.',
-  },
-  {
-    category: 'Testing & Edge Cases',
-    icon: 'bug',
-    label: 'Break my code',
-    description: 'Generates 5 malformed inputs to break logic.',
-    prompt: 'Give me 5 weird or malformed inputs that would break this logic.',
-  },
-  {
-    category: 'Output & Pacing Control',
-    icon: 'code',
-    label: 'Stop the fluff',
-    description: 'Outputs code only without explanations.',
-    prompt: 'Code only. No intro, no explanation, no placeholders.',
-  },
-  {
-    category: 'Output & Pacing Control',
-    icon: 'message-square',
-    label: 'Clarify before coding',
-    description: 'Asks clarifying questions before coding.',
-    prompt: 'Before writing any code, ask me 3–5 quick questions to clarify edge cases and constraints.',
-  },
-  {
-    category: 'Output & Pacing Control',
-    icon: 'git-compare-arrows',
-    label: 'Diff-only updates',
-    description: 'Shows only changed lines with context.',
-    prompt: 'Show me only the changed lines with 2 lines of context above and below—don\'t reprint the whole file.',
-  },
-  {
-    category: 'Git, CLI & Docs',
-    icon: 'git-commit',
-    label: 'Conventional commit',
-    description: 'Writes a concise conventional commit message.',
-    prompt: 'Write a conventional commit message for this diff with a subject under 60 characters and concise bullet points.',
-  },
-  {
-    category: 'Git, CLI & Docs',
-    icon: 'terminal',
-    label: 'One-liner terminal help',
-    description: 'Provides a single CLI command with flag explanations.',
-    prompt: 'Give me a single bash/CLI command to [goal], then briefly explain each flag.',
-  },
-  {
-    category: 'Roadmap & Planning',
-    icon: 'workflow',
-    label: 'Execute next phase',
-    description: 'Implements the next unchecked phase in ROADMAP.md.',
-    prompt: 'Read ROADMAP.md, find the next unchecked item in the current phase, and implement it completely before moving on.',
-  },
-  {
-    category: 'Roadmap & Planning',
-    icon: 'git-merge',
-    label: 'Sync roadmap progress',
-    description: 'Checks off completed tasks in ROADMAP.md.',
-    prompt: 'Review our recent changes against ROADMAP.md and update the checkboxes to mark completed tasks as done.',
-  },
-  {
-    category: 'Roadmap & Planning',
-    icon: 'git-fork',
-    label: 'Break down phase',
-    description: 'Splits a phase into small, actionable tasks.',
-    prompt: 'Break down Phase [X] in ROADMAP.md into small, atomic checklist items with clear acceptance criteria and file paths.',
-  },
-  {
-    category: 'Roadmap & Planning',
-    icon: 'search',
-    label: 'Audit phase completion',
-    description: 'Verifies if all phase requirements are met.',
-    prompt: 'Audit the codebase against Phase [X] in ROADMAP.md. List any missing requirements, edge cases, or unverified tasks before we mark the phase complete.',
-  },
-  {
-    category: 'Roadmap & Planning',
-    icon: 'git-graph',
-    label: 'Phase status summary',
-    description: 'Summarizes progress across all roadmap phases.',
-    prompt: 'Summarize our current status across all phases in ROADMAP.md, highlighting completed work, blockers, and the immediate next step.',
-  },
-  {
-    category: 'Roadmap & Planning',
-    icon: 'git-compare-arrows',
-    label: 'Reprioritize phases',
-    description: 'Reorders phases based on dependencies and scope.',
-    prompt: 'Review ROADMAP.md for dependency bottlenecks or scope creep, and suggest a cleaner phase order without dropping core features.',
-  },
-  {
-    category: 'Roadmap & Planning',
-    icon: 'git-pull-request-draft',
-    label: 'Draft full roadmap',
-    description: 'Creates a phased ROADMAP.md from a project idea.',
-    prompt: 'Create a phased ROADMAP.md for [project/feature]. Organize it into incremental milestones with Markdown checkboxes, clear goals, and a "Definition of Done" for each phase.',
-  },
-  {
-    category: 'Roadmap & Planning',
-    icon: 'git-branch-plus',
-    label: 'Append new phase',
-    description: 'Adds a new phase matching the existing roadmap style.',
-    prompt: 'Read ROADMAP.md to match its exact formatting, then append a new Phase [X] for [feature/goal] with actionable checklist items and acceptance criteria.',
-  },
-  {
-    category: 'Roadmap & Planning',
-    icon: 'sparkles',
-    label: 'Propose next phases',
-    description: 'Suggests future phases based on the current codebase.',
-    prompt: 'Inspect the current codebase and ROADMAP.md, then propose 2–3 logical follow-up phases covering missing features, hardening, or performance improvements.',
-  },
-  {
-    category: 'Roadmap & Planning',
-    icon: 'git-pull-request-create',
-    label: 'Insert prerequisite phase',
-    description: 'Adds a setup or refactor phase before an existing one.',
-    prompt: 'Insert a new prerequisite phase before Phase [X] in ROADMAP.md to handle [prep work/refactor], and renumber all subsequent phases accordingly.',
-  },
-    ],
-  };
-
-  /* ────────────────────── PICKER OPTIONS ──────────────────────── */
-  const PICKER_OPTIONS = {
-    title: CONFIG.label,
-    maxListHeight: 320,
-    groupByCategory: true,
-    stickyCategories: false,
-  };
-
-  /* ─────────────────────── PROMPTS ────────────────────────────── *
-   * The picker references `PROMPTS` directly. Alias to config.    *
-   * ────────────────────────────────────────────────────────────── */
-  const PROMPTS = CONFIG.phrases;
-
-  /* ─────────────────────────── ICONS ──────────────────────────── */
-  const ICONS = {
-    github: `
+(function() {
+	'use strict';
+	/* ─────────────────────────── CONFIG ─────────────────────────── */
+	const CONFIG = {
+		disabledButton: 'button[aria-disabled="true"][data-slot="tooltip-trigger"]',
+		disabledTextHint: 'Model',
+		sourceButton: 'button[role="combobox"][aria-label="Mode"]',
+		input: '.tiptap.ProseMirror[contenteditable="true"]',
+		sendButton: 'button[data-perf-target="send"][aria-label="Send message"]',
+		stopButton: 'button[data-perf-target="send"][aria-label="Stop generating"]',
+		// The chat panel to hide + replace with the picker.
+		// Selector keys on two very distinctive classes so it survives Tailwind shuffles.
+		pickerContainer: 'div[class*="rounded-[14px]"][class*="rounded-t-none"]',
+		label: 'Quick Chat',
+		streamingHint: 'Waiting for the agent to finish…',
+		diffButton: 'button[aria-label^="Open diff with"]',
+		noChangesText: 'No Changes',
+		noChangesClassHints: ['h-[26px]', 'shrink-0'],
+		phrases: [{
+				category: '',
+				icon: 'zap',
+				label: 'Continue',
+				description: 'Starts the next step.',
+				prompt: 'Continue, with the next unfinished step.',
+			},
+			{
+				category: 'Debugging & Troubleshooting',
+				icon: 'search',
+				label: 'Find the root cause',
+				description: 'Lists top 3 error causes and checks.',
+				prompt: 'What is the root cause of this error? Give me the 3 most likely reasons ranked by probability, plus a quick command or log to confirm each.',
+			},
+			{
+				category: 'Debugging & Troubleshooting',
+				icon: 'bug',
+				label: 'Minimal fix only',
+				description: 'Fixes bugs with the smallest diff.',
+				prompt: 'Fix this bug with the smallest possible diff. Do not refactor unrelated code or change the public function signature.',
+			},
+			{
+				category: 'Debugging & Troubleshooting',
+				icon: 'git-commit-vertical',
+				label: 'Rubber-duck walkthrough',
+				description: 'Traces code line by line.',
+				prompt: 'Walk through this function line by line with [sample input] and show me where the state diverges from [expected output].',
+			},
+			{
+				category: 'Refactoring & Code Review',
+				icon: 'git-compare',
+				label: 'Spot edge cases',
+				description: 'Finds bugs, security flaws, and edge cases.',
+				prompt: 'Review this code strictly for bugs, race conditions, security flaws, and edge cases. Skip style nitpicks.',
+			},
+			{
+				category: 'Refactoring & Code Review',
+				icon: 'sparkles',
+				label: 'Clean up safely',
+				description: 'Improves readability without changing behavior.',
+				prompt: 'Refactor this for readability without changing its behavior. Keep the exact same inputs and outputs.',
+			},
+			{
+				category: 'Refactoring & Code Review',
+				icon: 'zap',
+				label: 'Check complexity',
+				description: 'Checks time/space complexity and optimizations.',
+				prompt: 'What is the time and space complexity of this block, and how can I optimize it for larger inputs?',
+			},
+			{
+				category: 'Testing & Edge Cases',
+				icon: 'file-code',
+				label: 'Test expected behavior',
+				description: 'Generates unit tests and boundary cases.',
+				prompt: 'Write unit tests using [framework] for a function that should [expected behavior]. Include happy path, null/empty inputs, and boundary cases.',
+			},
+			{
+				category: 'Testing & Edge Cases',
+				icon: 'bug',
+				label: 'Break my code',
+				description: 'Generates 5 malformed inputs to break logic.',
+				prompt: 'Give me 5 weird or malformed inputs that would break this logic.',
+			},
+			{
+				category: 'Output & Pacing Control',
+				icon: 'code',
+				label: 'Stop the fluff',
+				description: 'Outputs code only without explanations.',
+				prompt: 'Code only. No intro, no explanation, no placeholders.',
+			},
+			{
+				category: 'Output & Pacing Control',
+				icon: 'message-square',
+				label: 'Clarify before coding',
+				description: 'Asks clarifying questions before coding.',
+				prompt: 'Before writing any code, ask me 3–5 quick questions to clarify edge cases and constraints.',
+			},
+			{
+				category: 'Output & Pacing Control',
+				icon: 'git-compare-arrows',
+				label: 'Diff-only updates',
+				description: 'Shows only changed lines with context.',
+				prompt: 'Show me only the changed lines with 2 lines of context above and below—don\'t reprint the whole file.',
+			},
+			{
+				category: 'Git, CLI & Docs',
+				icon: 'git-commit',
+				label: 'Conventional commit',
+				description: 'Writes a concise conventional commit message.',
+				prompt: 'Write a conventional commit message for this diff with a subject under 60 characters and concise bullet points.',
+			},
+			{
+				category: 'Git, CLI & Docs',
+				icon: 'terminal',
+				label: 'One-liner terminal help',
+				description: 'Provides a single CLI command with flag explanations.',
+				prompt: 'Give me a single bash/CLI command to [goal], then briefly explain each flag.',
+			},
+			{
+				category: 'Roadmap & Planning',
+				icon: 'workflow',
+				label: 'Execute next phase',
+				description: 'Implements the next unchecked phase in ROADMAP.md.',
+				prompt: 'Read ROADMAP.md, find the next unchecked item in the current phase, and implement it completely before moving on.',
+			},
+			{
+				category: 'Roadmap & Planning',
+				icon: 'git-merge',
+				label: 'Sync roadmap progress',
+				description: 'Checks off completed tasks in ROADMAP.md.',
+				prompt: 'Review our recent changes against ROADMAP.md and update the checkboxes to mark completed tasks as done.',
+			},
+			{
+				category: 'Roadmap & Planning',
+				icon: 'git-fork',
+				label: 'Break down phase',
+				description: 'Splits a phase into small, actionable tasks.',
+				prompt: 'Break down Phase [X] in ROADMAP.md into small, atomic checklist items with clear acceptance criteria and file paths.',
+			},
+			{
+				category: 'Roadmap & Planning',
+				icon: 'search',
+				label: 'Audit phase completion',
+				description: 'Verifies if all phase requirements are met.',
+				prompt: 'Audit the codebase against Phase [X] in ROADMAP.md. List any missing requirements, edge cases, or unverified tasks before we mark the phase complete.',
+			},
+			{
+				category: 'Roadmap & Planning',
+				icon: 'git-graph',
+				label: 'Phase status summary',
+				description: 'Summarizes progress across all roadmap phases.',
+				prompt: 'Summarize our current status across all phases in ROADMAP.md, highlighting completed work, blockers, and the immediate next step.',
+			},
+			{
+				category: 'Roadmap & Planning',
+				icon: 'git-compare-arrows',
+				label: 'Reprioritize phases',
+				description: 'Reorders phases based on dependencies and scope.',
+				prompt: 'Review ROADMAP.md for dependency bottlenecks or scope creep, and suggest a cleaner phase order without dropping core features.',
+			},
+			{
+				category: 'Roadmap & Planning',
+				icon: 'git-pull-request-draft',
+				label: 'Draft full roadmap',
+				description: 'Creates a phased ROADMAP.md from a project idea.',
+				prompt: 'Create a phased ROADMAP.md for [project/feature]. Organize it into incremental milestones with Markdown checkboxes, clear goals, and a "Definition of Done" for each phase.',
+			},
+			{
+				category: 'Roadmap & Planning',
+				icon: 'git-branch-plus',
+				label: 'Append new phase',
+				description: 'Adds a new phase matching the existing roadmap style.',
+				prompt: 'Read ROADMAP.md to match its exact formatting, then append a new Phase [X] for [feature/goal] with actionable checklist items and acceptance criteria.',
+			},
+			{
+				category: 'Roadmap & Planning',
+				icon: 'sparkles',
+				label: 'Propose next phases',
+				description: 'Suggests future phases based on the current codebase.',
+				prompt: 'Inspect the current codebase and ROADMAP.md, then propose 2–3 logical follow-up phases covering missing features, hardening, or performance improvements.',
+			},
+			{
+				category: 'Roadmap & Planning',
+				icon: 'git-pull-request-create',
+				label: 'Insert prerequisite phase',
+				description: 'Adds a setup or refactor phase before an existing one.',
+				prompt: 'Insert a new prerequisite phase before Phase [X] in ROADMAP.md to handle [prep work/refactor], and renumber all subsequent phases accordingly.',
+			},
+		],
+	};
+	/* ────────────────────── PICKER OPTIONS ──────────────────────── */
+	const PICKER_OPTIONS = {
+		title: CONFIG.label,
+		maxListHeight: 320,
+		groupByCategory: true,
+		stickyCategories: false,
+	};
+	/* ─────────────────────── PROMPTS ────────────────────────────── *
+	 * The picker references `PROMPTS` directly. Alias to config.
+	 * ────────────────────────────────────────────────────────────── */
+	const PROMPTS = CONFIG.phrases;
+	/* ─────────────────────────── ICONS ──────────────────────────── */
+	const ICONS = {
+		github: `
       <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/>
       <path d="M9 18c-4.51 2-5-2-7-2"/>
     `,
-    'git-branch': `
+		'git-branch': `
       <line x1="6" x2="6" y1="3" y2="15"/>
       <circle cx="18" cy="6" r="3"/>
       <circle cx="6" cy="18" r="3"/>
       <path d="M18 9a9 9 0 0 1-9 9"/>
     `,
-    'git-pull-request': `
+		'git-pull-request': `
       <circle cx="18" cy="18" r="3"/>
       <circle cx="6" cy="6" r="3"/>
       <path d="M13 6h3a2 2 0 0 1 2 2v7"/>
       <line x1="6" x2="6" y1="9" y2="21"/>
     `,
-    workflow: `
+		workflow: `
       <rect width="8" height="8" x="3" y="3" rx="2"/>
       <path d="M7 11v4a2 2 0 0 0 2 2h4"/>
       <rect width="8" height="8" x="13" y="13" rx="2"/>
     `,
-    code: `
+		code: `
       <polyline points="16 18 22 12 16 6"/>
       <polyline points="8 6 2 12 8 18"/>
     `,
-    terminal: `
+		terminal: `
       <polyline points="4 17 10 11 4 5"/>
       <line x1="12" x2="20" y1="19" y2="19"/>
     `,
-    sparkles: `
+		sparkles: `
       <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>
     `,
-    bug: `
+		bug: `
       <path d="m8 2 1.88 1.88"/>
       <path d="M14.12 3.88 16 2"/>
       <path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1"/>
@@ -263,471 +253,910 @@
       <path d="M22 13h-4"/>
       <path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"/>
     `,
-    'message-square': `
+		'message-square': `
       <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
     `,
-    search: `
+		search: `
       <circle cx="11" cy="11" r="8"/>
       <path d="m21 21-4.3-4.3"/>
     `,
-    zap: `
+		zap: `
       <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>
     `,
-  };
-
-  const QUICK_CHAT_ICON = `
+	};
+	const QUICK_CHAT_ICON = `
     <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
     <path d="M8 10h.01"/>
     <path d="M12 10h.01"/>
     <path d="M16 10h.01"/>
   `;
+	const HIDDEN_CLASS = 'arena-quickchat-hide';
+	const DISABLED_CLASSES = [
+		'opacity-50',
+		'cursor-not-allowed',
+		'pointer-events-none',
+	];
+	const CATEGORY_STATE_KEY = 'arena-quickchat-category-state';
+	const log = (...a) => console.log('[QuickChat]', ...a);
+	/* ─────────────────────────── state ──────────────────────────── */
+	let quickBtn = null;
+	let pickerState = null; // { container, host }
+	/* ─────────────── category collapse state ────────────────────── */
+	function loadCategoryState() {
+		try {
+			const raw = localStorage.getItem(CATEGORY_STATE_KEY);
+			if (!raw) return {};
+			const parsed = JSON.parse(raw);
+			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+				return {};
+			}
+			return parsed;
+		} catch {
+			return {};
+		}
+	}
 
-  const HIDDEN_CLASS = 'arena-quickchat-hide';
-  const DISABLED_CLASSES = ['opacity-50', 'cursor-not-allowed', 'pointer-events-none'];
-  const log = (...a) => console.log('[QuickChat]', ...a);
+	function saveCategoryState(state) {
+		try {
+			localStorage.setItem(
+				CATEGORY_STATE_KEY,
+				JSON.stringify(state)
+			);
+		} catch {
+			// Ignore storage failures. The picker still works without persistence.
+		}
+	}
 
-  /* ─────────────────────────── state ──────────────────────────── */
-  let quickBtn = null;
-  let pickerState = null;   // { container, host }
+	function isCategoryExpanded(category, state) {
+		// Categories are expanded by default.
+		return state[category] !== false;
+	}
 
-  /* ─────────────── hide "no changes" / diff badges ────────────── */
-  function hideOccluders() {
-    document.querySelectorAll('span').forEach((el) => {
-      if (el.childElementCount !== 0) return;
-      if (el.textContent.trim() !== CONFIG.noChangesText) return;
-      if (!CONFIG.noChangesClassHints.every((c) => el.classList.contains(c))) return;
-      el.classList.add(HIDDEN_CLASS);
-    });
-    document.querySelectorAll(CONFIG.diffButton).forEach((el) => {
-      el.classList.add(HIDDEN_CLASS);
-    });
-  }
+	function setCategoryExpanded(category, expanded, state) {
+		state[category] = expanded;
+		saveCategoryState(state);
+	}
+	/* ─────────────── hide "no changes" / diff badges ────────────── */
+	function hideOccluders() {
+		document.querySelectorAll('span').forEach((el) => {
+			if (el.childElementCount !== 0) return;
+			if (el.textContent.trim() !== CONFIG.noChangesText) return;
+			if (!CONFIG.noChangesClassHints.every((c) => el.classList.contains(c))) return;
+			el.classList.add(HIDDEN_CLASS);
+		});
+		document.querySelectorAll(CONFIG.diffButton).forEach((el) => {
+			el.classList.add(HIDDEN_CLASS);
+		});
+	}
+	/* ─────────────────────── streaming detection ────────────────── */
+	function isStreaming() {
+		return !!document.querySelector(CONFIG.stopButton);
+	}
 
-  /* ─────────────────────── streaming detection ────────────────── */
-  function isStreaming() {
-    return !!document.querySelector(CONFIG.stopButton);
-  }
-
-  function applyStreamingState() {
-    if (!quickBtn || !quickBtn.isConnected) return;
-    const streaming = isStreaming();
-    if (streaming) {
-      quickBtn.setAttribute('aria-disabled', 'true');
-      quickBtn.setAttribute('data-streaming', '1');
-      quickBtn.classList.add(...DISABLED_CLASSES);
-      quickBtn.title = CONFIG.streamingHint;
-      if (pickerState) dismissPicker();
-    } else if (quickBtn.getAttribute('data-streaming') === '1') {
-      quickBtn.removeAttribute('aria-disabled');
-      quickBtn.removeAttribute('data-streaming');
-      quickBtn.classList.remove(...DISABLED_CLASSES);
-      quickBtn.removeAttribute('title');
-    }
-  }
-
-  /* ─────────────────────── mutual exclusion ───────────────────── */
-  function closeSourceIfOpen() {
-    const src = document.querySelector(CONFIG.sourceButton);
-    if (!src) return;
-    if (src.getAttribute('aria-expanded') !== 'true' &&
-        src.getAttribute('data-state') !== 'open') return;
-    document.dispatchEvent(new KeyboardEvent('keydown', {
-      key: 'Escape', code: 'Escape', keyCode: 27, which: 27,
-      bubbles: true, cancelable: true,
-    }));
-  }
-
-  /* ─────────────────── icon factory helpers ───────────────────── */
-  function makeIcon(name) {
-    if (!name || !ICONS[name]) {
-      const span = document.createElement('span');
-      span.className = 'size-5 flex-none';
-      return span;
-    }
-    const tpl = document.createElement('template');
-    tpl.innerHTML = `
+	function applyStreamingState() {
+		if (!quickBtn || !quickBtn.isConnected) return;
+		const streaming = isStreaming();
+		if (streaming) {
+			quickBtn.setAttribute('aria-disabled', 'true');
+			quickBtn.setAttribute('data-streaming', '1');
+			quickBtn.classList.add(...DISABLED_CLASSES);
+			quickBtn.title = CONFIG.streamingHint;
+			if (pickerState) dismissPicker();
+		} else if (quickBtn.getAttribute('data-streaming') === '1') {
+			quickBtn.removeAttribute('aria-disabled');
+			quickBtn.removeAttribute('data-streaming');
+			quickBtn.classList.remove(...DISABLED_CLASSES);
+			quickBtn.removeAttribute('title');
+		}
+	}
+	/* ─────────────────────── mutual exclusion ───────────────────── */
+	function closeSourceIfOpen() {
+		const src = document.querySelector(CONFIG.sourceButton);
+		if (!src) return;
+		if (
+			src.getAttribute('aria-expanded') !== 'true' &&
+			src.getAttribute('data-state') !== 'open'
+		) {
+			return;
+		}
+		document.dispatchEvent(new KeyboardEvent('keydown', {
+			key: 'Escape',
+			code: 'Escape',
+			keyCode: 27,
+			which: 27,
+			bubbles: true,
+			cancelable: true,
+		}));
+	}
+	/* ─────────────────── icon factory helpers ───────────────────── */
+	function makeIcon(name) {
+		if (!name || !ICONS[name]) {
+			const span = document.createElement('span');
+			span.className = 'size-5 flex-none';
+			return span;
+		}
+		const tpl = document.createElement('template');
+		tpl.innerHTML = `
       <svg xmlns="http://www.w3.org/2000/svg"
-           width="1.5em" height="1.5em"
+           width="1.5em"
+           height="1.5em"
            viewBox="0 0 24 24"
-           fill="none" stroke="currentColor"
-           stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"
+           fill="none"
+           stroke="currentColor"
+           stroke-width="1.5"
+           stroke-linecap="round"
+           stroke-linejoin="round"
            class="text-text-secondary size-5 flex-none"
-           aria-hidden="true">${ICONS[name]}</svg>`;
-    return tpl.content.firstElementChild;
-  }
+           aria-hidden="true">${ICONS[name]}</svg>
+    `;
+		return tpl.content.firstElementChild;
+	}
 
-  /* ─────────────── picker row builders (helpers) ──────────────── */
-  function buildItem(item, idx) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.setAttribute('role', 'option');
-    btn.setAttribute('aria-selected', 'false');
-    btn.dataset.promptIndex = String(idx);
-    btn.className =
-      'group flex w-full items-start gap-3 px-3 py-2.5 text-left ' +
-      'hover:bg-surface-tertiary focus:bg-surface-tertiary ' +
-      'focus-visible:outline-none transition-colors';
+	function makeChevron() {
+		const tpl = document.createElement('template');
+		tpl.innerHTML = `
+      <svg
+        xmlns="http://www.w3.org/2000/svg"
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.75"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        class="size-3.5 flex-none transition-transform duration-150"
+        aria-hidden="true">
+        <path d="m9 18 6-6-6-6"/>
+      </svg>
+    `;
+		return tpl.content.firstElementChild;
+	}
+	/* ─────────────── picker row builders (helpers) ──────────────── */
+	function buildItem(item, idx) {
+		const btn = document.createElement('button');
+		btn.type = 'button';
+		btn.setAttribute('role', 'option');
+		btn.setAttribute('aria-selected', 'false');
+		btn.dataset.promptIndex = String(idx);
+		btn.className =
+			'group flex w-full items-center gap-3 px-3 py-2.5 text-left ' +
+			'hover:bg-surface-tertiary focus:bg-surface-tertiary ' +
+			'focus-visible:outline-none transition-colors';
+		btn.appendChild(makeIcon(item.icon));
+		const textCol = document.createElement('div');
+		textCol.className =
+			'flex min-w-0 flex-1 flex-col gap-0.5';
+		const label = document.createElement('span');
+		label.className =
+			'text-sm font-medium text-text-primary leading-tight';
+		label.textContent = item.label;
+		textCol.appendChild(label);
+		if (item.description && item.description !== item.label) {
+			const desc = document.createElement('span');
+			desc.className = 'text-xs text-text-tertiary';
+			desc.style.display = '-webkit-box';
+			desc.style.webkitLineClamp = '2';
+			desc.style.webkitBoxOrient = 'vertical';
+			desc.style.overflow = 'hidden';
+			desc.textContent = item.description;
+			textCol.appendChild(desc);
+		}
+		btn.appendChild(textCol);
+		return btn;
+	}
 
-    btn.appendChild(makeIcon(item.icon));
+	function buildCategorySection(
+		category,
+		items,
+		sticky,
+		categoryState,
+		promptIndexMap
+	) {
+		const section = document.createElement('div');
+		section.setAttribute('role', 'group');
+		section.setAttribute('aria-label', category);
+		const categoryId =
+			`arena-quickchat-category-${Math.random().toString(36).slice(2, 10)}`;
+		const contentId =
+			`${categoryId}-content`;
+		const header = document.createElement('button');
+		header.type = 'button';
+		header.id = categoryId;
+		header.setAttribute('aria-expanded', 'true');
+		header.setAttribute('aria-controls', contentId);
+		header.className =
+			'group flex w-full items-center gap-2 px-3 py-2 text-left ' +
+			'text-[11px] font-medium uppercase tracking-wide ' +
+			'text-text-tertiary bg-surface-primary ' +
+			'hover:bg-surface-tertiary ' +
+			'focus-visible:outline-none transition-colors';
+		if (sticky) {
+			header.style.position = 'sticky';
+			header.style.top = '0';
+			header.style.zIndex = '1';
+		}
+		const chevron = makeChevron();
+		const label = document.createElement('span');
+		label.className = 'min-w-0 flex-1';
+		label.textContent = category;
+		const count = document.createElement('span');
+		count.className =
+			'text-[10px] font-normal normal-case tracking-normal text-text-muted';
+		count.textContent = String(items.length);
+		header.append(chevron, label, count);
+		const content = document.createElement('div');
+		content.id = contentId;
+		content.setAttribute('role', 'presentation');
+		const expanded = isCategoryExpanded(category, categoryState);
 
-    const textCol = document.createElement('div');
-    textCol.className = 'flex min-w-0 flex-1 flex-col gap-0.5';
+		function applyExpandedState(nextExpanded) {
+			header.setAttribute(
+				'aria-expanded',
+				String(nextExpanded)
+			);
+			content.hidden = !nextExpanded;
+			chevron.style.transform = nextExpanded ?
+				'rotate(90deg)' :
+				'rotate(0deg)';
+		}
+		header.addEventListener('click', () => {
+			const nextExpanded =
+				header.getAttribute('aria-expanded') !== 'true';
+			setCategoryExpanded(
+				category,
+				nextExpanded,
+				categoryState
+			);
+			applyExpandedState(nextExpanded);
+		});
+		items.forEach(({
+			item,
+			idx
+		}) => {
+			const btn = buildItem(item, idx);
+			promptIndexMap.set(idx, btn);
+			content.appendChild(btn);
+		});
+		section.append(header, content);
+		applyExpandedState(expanded);
+		return section;
+	}
 
-    const label = document.createElement('span');
-    label.className = 'text-sm font-medium text-text-primary leading-tight';
-    label.textContent = item.label;
-    textCol.appendChild(label);
-
-    if (item.description && item.description !== item.label) {
-      const desc = document.createElement('span');
-      desc.className = 'text-xs text-text-tertiary';
-      desc.style.display = '-webkit-box';
-      desc.style.webkitLineClamp = '2';
-      desc.style.webkitBoxOrient = 'vertical';
-      desc.style.overflow = 'hidden';
-      desc.textContent = item.description;
-      textCol.appendChild(desc);
+	function buildCategoryRow(category, sticky) {
+		const el = document.createElement('div');
+		el.className =
+			'text-[11px] font-medium uppercase tracking-wide text-text-tertiary ' +
+			'bg-surface-primary px-3 pt-2 pb-1';
+		if (sticky) {
+			el.style.position = 'sticky';
+			el.style.top = '0';
+			el.style.zIndex = '1';
+		}
+		el.textContent = category;
+		return el;
+	}
+	/* ─────────────────────── global styles ──────────────────────── */
+	const styleEl = document.createElement('style');
+	styleEl.textContent = `
+    .${HIDDEN_CLASS} {
+      display: none !important;
     }
+  `;
+	document.head.appendChild(styleEl);
+	/* ═══════════════════════════════════════════════════════════════ *
+	 *  showPromptPicker(options) — ported from TS                   *
+	 * ═══════════════════════════════════════════════════════════════ */
+	function showPromptPicker(options = {}) {
+		const {
+			mountTo = document.body,
+				title = 'Insert prompt',
+				maxListHeight = 320,
+				groupByCategory = true,
+				stickyCategories = false,
+		} = options;
+		const panel = document.createElement('div');
+		panel.tabIndex = -1;
+		panel.setAttribute('role', 'dialog');
+		panel.setAttribute('aria-label', title);
+		panel.className =
+			'border-border-medium bg-surface-secondary w-full rounded-md ' +
+			'border outline-none rounded-t-none shadow-none';
+		const header = document.createElement('div');
+		header.className =
+			'flex items-center justify-between px-3 py-2.5';
+		const titleEl = document.createElement('span');
+		titleEl.className =
+			'body-sm font-book text-text-primary leading-4';
+		titleEl.textContent = title;
+		const headerRight = document.createElement('div');
+		headerRight.className =
+			'text-text-muted flex items-center gap-1';
+		const kbd = document.createElement('kbd');
+		kbd.className =
+			'mono-caption hidden leading-none sm:inline';
+		kbd.textContent = 'Esc';
+		const closeBtn = document.createElement('button');
+		closeBtn.type = 'button';
+		closeBtn.setAttribute(
+			'aria-label',
+			'Close prompt picker'
+		);
+		closeBtn.className =
+			'inline-flex items-center justify-center gap-2 whitespace-nowrap ' +
+			'rounded-[4px] text-sm font-normal hover:bg-surface-tertiary ' +
+			'hover:text-text-primary size-5 transition-colors ' +
+			'focus-visible:outline-none focus-visible:ring-2 ' +
+			'focus-visible:ring-interactive-active';
+		closeBtn.innerHTML = `
+      <svg
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true">
+        <path d="M6.75827 17.2426L12.0009 12M17.2435 6.75736L12.0009 12M12.0009 12L6.75827 6.75736M12.0009 12L17.2435 17.2426"/>
+      </svg>
+    `;
+		headerRight.append(kbd, closeBtn);
+		header.append(titleEl, headerRight);
+		const list = document.createElement('div');
+		list.setAttribute('role', 'listbox');
+		list.setAttribute('aria-label', title);
+		list.style.maxHeight = `${maxListHeight}px`;
+		list.className =
+			'border-border-faint bg-surface-primary mx-3 mb-3 ' +
+			'overflow-y-auto overscroll-contain rounded-md border ' +
+			'[scrollbar-width:thin]';
+		const categoryState = loadCategoryState();
+		const promptIndexMap = new Map();
+		if (groupByCategory) {
+			const categories = new Map();
+			PROMPTS.forEach((item, idx) => {
+				const category = item.category || 'General';
+				if (!categories.has(category)) {
+					categories.set(category, []);
+				}
+				categories.get(category).push({
+					item,
+					idx,
+				});
+			});
+			let categoryIndex = 0;
+			categories.forEach((items, category) => {
+				const section = buildCategorySection(
+					category,
+					items,
+					stickyCategories,
+					categoryState,
+					promptIndexMap
+				);
+				if (categoryIndex > 0) {
+					section.classList.add(
+						'border-t',
+						'border-border-faint'
+					);
+				}
+				list.appendChild(section);
+				categoryIndex += 1;
+			});
+		} else {
+			PROMPTS.forEach((item, idx) => {
+				const btn = buildItem(item, idx);
+				promptIndexMap.set(idx, btn);
+				list.appendChild(btn);
+			});
+		}
+		panel.append(header, list);
+		mountTo.appendChild(panel);
+		panel.focus({
+			preventScroll: true,
+		});
+		const buttons = Array.from(
+			list.querySelectorAll(
+				'button[data-prompt-index]'
+			)
+		);
+		return new Promise((resolve) => {
+			const cleanup = () => {
+				document.removeEventListener(
+					'keydown',
+					onKeyDown,
+					true
+				);
+				closeBtn.removeEventListener(
+					'click',
+					onClose
+				);
+				buttons.forEach((b) => {
+					b.removeEventListener(
+						'click',
+						onSelect
+					);
+				});
+				panel.removeEventListener(
+					'click',
+					onBackdrop
+				);
+				panel.remove();
+			};
+			const finish = (item, dismissedBy) => {
+				cleanup();
+				resolve({
+					item,
+					dismissedBy,
+				});
+			};
+			const onSelect = (e) => {
+				const btn = e.currentTarget;
+				const idx = Number(
+					btn.dataset.promptIndex
+				);
+				const item = PROMPTS[idx];
+				if (item) {
+					finish(item, 'selection');
+				}
+			};
+			const onClose = () => {
+				finish(null, 'close-button');
+			};
+			const onBackdrop = (e) => {
+				if (!panel.contains(e.target)) {
+					finish(null, 'backdrop');
+				}
+			};
+			const onKeyDown = (e) => {
+				if (e.key === 'Escape') {
+					e.preventDefault();
+					e.stopPropagation();
+					finish(null, 'escape');
+					return;
+				}
+				if (
+					e.key === 'ArrowDown' ||
+					e.key === 'ArrowUp'
+				) {
+					const idx = buttons.indexOf(
+						document.activeElement
+					);
+					if (idx !== -1) {
+						e.preventDefault();
+						const dir =
+							e.key === 'ArrowDown' ?
+							1 :
+							-1;
+						let nextIndex = idx + dir;
+						// Skip collapsed category items.
+						while (
+							nextIndex >= 0 &&
+							nextIndex < buttons.length
+						) {
+							const nextButton =
+								buttons[nextIndex];
+							const section =
+								nextButton.closest(
+									'[role="group"]'
+								);
+							if (
+								!section ||
+								!section.querySelector(
+									'[aria-expanded="false"]'
+								)
+							) {
+								break;
+							}
+							nextIndex += dir;
+						}
+						if (nextIndex < 0) {
+							nextIndex = buttons.length - 1;
+						} else if (
+							nextIndex >= buttons.length
+						) {
+							nextIndex = 0;
+						}
+						buttons[nextIndex]?.focus();
+					}
+				}
+			};
+			buttons.forEach((b) => {
+				b.addEventListener(
+					'click',
+					onSelect
+				);
+			});
+			closeBtn.addEventListener(
+				'click',
+				onClose
+			);
+			document.addEventListener(
+				'keydown',
+				onKeyDown,
+				true
+			);
+			panel.addEventListener(
+				'click',
+				onBackdrop
+			);
+		});
+	}
+	/* ───────────────── picker: open / close / dismiss ───────────── */
+	async function openPicker(overrides = {}) {
+		if (pickerState) return;
+		const container =
+			document.querySelector(
+				CONFIG.pickerContainer
+			);
+		if (!container) {
+			return log(
+				'picker container not found'
+			);
+		}
+		closeSourceIfOpen();
+		// Hide the chat panel in place, drop the picker host as its next sibling.
+		container.classList.add(
+			HIDDEN_CLASS
+		);
+		const host =
+			document.createElement('div');
+		host.id =
+			'quickchat-picker-host';
+		container.parentElement.insertBefore(
+			host,
+			container.nextSibling
+		);
+		pickerState = {
+			container,
+			host,
+		};
+		quickBtn?.setAttribute(
+			'aria-expanded',
+			'true'
+		);
+		quickBtn?.setAttribute(
+			'data-state',
+			'open'
+		);
+		let result = null;
+		try {
+			result = await showPromptPicker({
+				mountTo: host,
+				...PICKER_OPTIONS,
+				...overrides,
+			});
+		} finally {
+			closePicker();
+			if (
+				result &&
+				result.item &&
+				result.dismissedBy === 'selection'
+			) {
+				sendMessage(
+					result.item.prompt ??
+					result.item.label
+				);
+			}
+		}
+	}
 
-    btn.appendChild(textCol);
-    return btn;
-  }
+	function dismissPicker() {
+		if (!pickerState) return;
+		document.dispatchEvent(
+			new KeyboardEvent(
+				'keydown', {
+					key: 'Escape',
+					code: 'Escape',
+					keyCode: 27,
+					which: 27,
+					bubbles: true,
+					cancelable: true,
+				}
+			)
+		);
+	}
 
-  function buildCategoryRow(category, sticky) {
-    const el = document.createElement('div');
-    el.className =
-      'text-[11px] font-medium uppercase tracking-wide text-text-tertiary ' +
-      'bg-surface-primary px-3 pt-2 pb-1';
-    if (sticky) {
-      el.style.position = 'sticky';
-      el.style.top = '0';
-      el.style.zIndex = '1';
-    }
-    el.textContent = category;
-    return el;
-  }
+	function closePicker() {
+		if (!pickerState) return;
+		const {
+			container,
+			host,
+		} = pickerState;
+		if (host.parentElement) {
+			host.remove();
+		}
+		if (container.isConnected) {
+			container.classList.remove(
+				HIDDEN_CLASS
+			);
+		}
+		pickerState = null;
+		quickBtn?.setAttribute(
+			'aria-expanded',
+			'false'
+		);
+		quickBtn?.setAttribute(
+			'data-state',
+			'closed'
+		);
+		log('picker closed');
+	}
+	/* ──────────────── editor write (ProseMirror-safe) ───────────── */
+	function setEditorText(editor, text) {
+		editor.focus();
+		const sel =
+			window.getSelection();
+		const range =
+			document.createRange();
+		range.selectNodeContents(editor);
+		sel.removeAllRanges();
+		sel.addRange(range);
+		const ok =
+			document.execCommand(
+				'insertText',
+				false,
+				text
+			);
+		if (
+			ok &&
+			editor.textContent.includes(text)
+		) {
+			return;
+		}
+		editor.textContent = '';
+		const p =
+			document.createElement('p');
+		p.setAttribute(
+			'dir',
+			'auto'
+		);
+		p.textContent = text;
+		editor.appendChild(p);
+		const r =
+			document.createRange();
+		r.selectNodeContents(editor);
+		r.collapse(false);
+		sel.removeAllRanges();
+		sel.addRange(r);
+		editor.dispatchEvent(
+			new InputEvent(
+				'beforeinput', {
+					bubbles: true,
+					inputType: 'insertText',
+					data: text,
+				}
+			)
+		);
+		editor.dispatchEvent(
+			new InputEvent(
+				'input', {
+					bubbles: true,
+					inputType: 'insertText',
+					data: text,
+				}
+			)
+		);
+	}
+	/* ───────────────────────────── send ─────────────────────────── */
+	async function sendMessage(text) {
+		if (isStreaming()) {
+			return log(
+				'agent is responding; send aborted'
+			);
+		}
+		const editor =
+			document.querySelector(
+				CONFIG.input
+			);
+		if (!editor) {
+			return log(
+				'editor not found'
+			);
+		}
+		setEditorText(
+			editor,
+			text
+		);
+		await new Promise((r) =>
+			setTimeout(r, 80)
+		);
+		if (isStreaming()) {
+			return log(
+				'agent started responding; send aborted'
+			);
+		}
+		const btn =
+			document.querySelector(
+				CONFIG.sendButton
+			);
+		if (
+			btn &&
+			!btn.disabled &&
+			btn.getAttribute(
+				'aria-disabled'
+			) !== 'true'
+		) {
+			btn.click();
+			return;
+		}
+		editor.dispatchEvent(
+			new KeyboardEvent(
+				'keydown', {
+					key: 'Enter',
+					code: 'Enter',
+					keyCode: 13,
+					which: 13,
+					bubbles: true,
+					cancelable: true,
+				}
+			)
+		);
+	}
+	/* ───────────────────── quick chat trigger ───────────────────── */
+	function buildQuickButton(source) {
+		const btn =
+			source.cloneNode(true);
+		btn.setAttribute(
+			'aria-label',
+			CONFIG.label
+		);
+		btn.setAttribute(
+			'aria-expanded',
+			'false'
+		);
+		btn.setAttribute(
+			'data-state',
+			'closed'
+		);
+		btn.removeAttribute(
+			'aria-controls'
+		);
+		const span =
+			btn.querySelector('span');
+		if (span) {
+			const tpl =
+				document.createElement(
+					'template'
+				);
+			tpl.innerHTML = `
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="1.5em"
+          height="1.5em"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          class="size-4 flex-none"
+          aria-hidden="true">${QUICK_CHAT_ICON}</svg>
+      `;
+			span.replaceChildren(
+				tpl.content.firstElementChild
+			);
+		}
+		return btn;
+	}
+	/* ────────────────────────── mount ───────────────────────────── */
+	function findDisabledButton() {
+		return [
+			...document.querySelectorAll(
+				CONFIG.disabledButton
+			),
+		].find((b) =>
+			b.textContent
+			.trim()
+			.startsWith(
+				CONFIG.disabledTextHint
+			)
+		);
+	}
 
-  /* ─────────────────────── global styles ──────────────────────── */
-  const styleEl = document.createElement('style');
-  styleEl.textContent = `.${HIDDEN_CLASS}{display:none!important}`;
-  document.head.appendChild(styleEl);
-
-  /* ═══════════════════════════════════════════════════════════════ *
-   *  showPromptPicker(options) — ported from TS                   *
-   * ═══════════════════════════════════════════════════════════════ */
-  function showPromptPicker(options = {}) {
-    const {
-      mountTo = document.body,
-      title = 'Insert prompt',
-      maxListHeight = 320,
-      groupByCategory = true,
-      stickyCategories = false,
-    } = options;
-
-    const panel = document.createElement('div');
-    panel.tabIndex = -1;
-    panel.setAttribute('role', 'dialog');
-    panel.setAttribute('aria-label', title);
-    panel.className =
-      'border-border-medium bg-surface-secondary w-full rounded-md border outline-none rounded-t-none shadow-none';
-
-    const header = document.createElement('div');
-    header.className = 'flex items-center justify-between px-3 py-2.5';
-
-    const titleEl = document.createElement('span');
-    titleEl.className = 'body-sm font-book text-text-primary leading-4';
-    titleEl.textContent = title;
-
-    const headerRight = document.createElement('div');
-    headerRight.className = 'text-text-muted flex items-center gap-1';
-
-    const kbd = document.createElement('kbd');
-    kbd.className = 'mono-caption hidden leading-none sm:inline';
-    kbd.textContent = 'Esc';
-
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.setAttribute('aria-label', 'Close prompt picker');
-    closeBtn.className =
-      'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[4px] text-sm font-normal hover:bg-surface-tertiary hover:text-text-primary size-5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-interactive-active';
-    closeBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.75827 17.2426L12.0009 12M17.2435 6.75736L12.0009 12M12.0009 12L6.75827 6.75736M12.0009 12L17.2435 17.2426"/></svg>`;
-
-    headerRight.append(kbd, closeBtn);
-    header.append(titleEl, headerRight);
-
-    const list = document.createElement('div');
-    list.setAttribute('role', 'listbox');
-    list.style.maxHeight = `${maxListHeight}px`;
-    list.className =
-      'border-border-faint bg-surface-primary mx-3 mb-3 overflow-y-auto overscroll-contain rounded-md border [scrollbar-width:thin]' +
-      (groupByCategory && !stickyCategories ? ' divide-y divide-border-faint' : '') +
-      (groupByCategory && stickyCategories ? ' divide-y-0' : '');
-
-    if (groupByCategory) {
-      let lastCategory = null;
-      PROMPTS.forEach((item, idx) => {
-        const category = item.category || 'General';
-        if (category !== lastCategory) {
-          list.appendChild(buildCategoryRow(category, stickyCategories));
-          lastCategory = category;
-        }
-        list.appendChild(buildItem(item, idx));
-      });
-    } else {
-      PROMPTS.forEach((item, idx) => list.appendChild(buildItem(item, idx)));
-    }
-
-    panel.append(header, list);
-    mountTo.appendChild(panel);
-    panel.focus({ preventScroll: true });
-
-    const buttons = Array.from(list.querySelectorAll('button[data-prompt-index]'));
-
-    return new Promise((resolve) => {
-      const cleanup = () => {
-        document.removeEventListener('keydown', onKeyDown, true);
-        closeBtn.removeEventListener('click', onClose);
-        buttons.forEach((b) => b.removeEventListener('click', onSelect));
-        panel.removeEventListener('click', onBackdrop);
-        panel.remove();
-      };
-
-      const finish = (item, dismissedBy) => {
-        cleanup();
-        resolve({ item, dismissedBy });
-      };
-
-      const onSelect = (e) => {
-        const btn = e.currentTarget;
-        const idx = Number(btn.dataset.promptIndex);
-        const item = PROMPTS[idx];
-        if (item) finish(item, 'selection');
-      };
-
-      const onClose = () => finish(null, 'close-button');
-
-      const onBackdrop = (e) => {
-        if (!panel.contains(e.target)) finish(null, 'backdrop');
-      };
-
-      const onKeyDown = (e) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          finish(null, 'escape');
-          return;
-        }
-        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-          const idx = buttons.indexOf(document.activeElement);
-          if (idx !== -1) {
-            e.preventDefault();
-            const dir = e.key === 'ArrowDown' ? 1 : -1;
-            buttons[(idx + dir + buttons.length) % buttons.length].focus();
-          }
-        }
-      };
-
-      buttons.forEach((b) => b.addEventListener('click', onSelect));
-      closeBtn.addEventListener('click', onClose);
-      document.addEventListener('keydown', onKeyDown, true);
-      panel.addEventListener('click', onBackdrop);
-    });
-  }
-
-  /* ───────────────── picker: open / close / dismiss ───────────── */
-  async function openPicker(overrides = {}) {
-    if (pickerState) return;
-
-    const container = document.querySelector(CONFIG.pickerContainer);
-    if (!container) return log('picker container not found');
-
-    closeSourceIfOpen();
-
-    // Hide the chat panel in place, drop the picker host as its next sibling.
-    container.classList.add(HIDDEN_CLASS);
-    const host = document.createElement('div');
-    host.id = 'quickchat-picker-host';
-    container.parentElement.insertBefore(host, container.nextSibling);
-
-    pickerState = { container, host };
-
-    quickBtn?.setAttribute('aria-expanded', 'true');
-    quickBtn?.setAttribute('data-state', 'open');
-
-    let result = null;
-    try {
-      result = await showPromptPicker({
-        mountTo: host,
-        ...PICKER_OPTIONS,
-        ...overrides,
-      });
-    } finally {
-      closePicker();
-      if (result && result.item && result.dismissedBy === 'selection') {
-        sendMessage(result.item.prompt ?? result.item.label);
-      }
-    }
-  }
-
-  function dismissPicker() {
-    if (!pickerState) return;
-    document.dispatchEvent(new KeyboardEvent('keydown', {
-      key: 'Escape', code: 'Escape', keyCode: 27, which: 27,
-      bubbles: true, cancelable: true,
-    }));
-  }
-
-  function closePicker() {
-    if (!pickerState) return;
-    const { container, host } = pickerState;
-
-    if (host.parentElement) host.remove();
-    if (container.isConnected) container.classList.remove(HIDDEN_CLASS);
-
-    pickerState = null;
-    quickBtn?.setAttribute('aria-expanded', 'false');
-    quickBtn?.setAttribute('data-state', 'closed');
-    log('picker closed');
-  }
-
-  /* ──────────────── editor write (ProseMirror-safe) ───────────── */
-  function setEditorText(editor, text) {
-    editor.focus();
-    const sel = window.getSelection();
-    const range = document.createRange();
-    range.selectNodeContents(editor);
-    sel.removeAllRanges();
-    sel.addRange(range);
-
-    const ok = document.execCommand('insertText', false, text);
-    if (ok && editor.textContent.includes(text)) return;
-
-    editor.textContent = '';
-    const p = document.createElement('p');
-    p.setAttribute('dir', 'auto');
-    p.textContent = text;
-    editor.appendChild(p);
-
-    const r = document.createRange();
-    r.selectNodeContents(editor);
-    r.collapse(false);
-    sel.removeAllRanges();
-    sel.addRange(r);
-
-    editor.dispatchEvent(new InputEvent('beforeinput', {
-      bubbles: true, inputType: 'insertText', data: text,
-    }));
-    editor.dispatchEvent(new InputEvent('input', {
-      bubbles: true, inputType: 'insertText', data: text,
-    }));
-  }
-
-  /* ───────────────────────────── send ─────────────────────────── */
-  async function sendMessage(text) {
-    if (isStreaming()) return log('agent is responding; send aborted');
-    const editor = document.querySelector(CONFIG.input);
-    if (!editor) return log('editor not found');
-
-    setEditorText(editor, text);
-    await new Promise((r) => setTimeout(r, 80));
-    if (isStreaming()) return log('agent started responding; send aborted');
-
-    const btn = document.querySelector(CONFIG.sendButton);
-    if (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
-      btn.click();
-      return;
-    }
-    editor.dispatchEvent(new KeyboardEvent('keydown', {
-      key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
-      bubbles: true, cancelable: true,
-    }));
-  }
-
-  /* ───────────────────── quick chat trigger ───────────────────── */
-  function buildQuickButton(source) {
-    const btn = source.cloneNode(true);
-    btn.setAttribute('aria-label', CONFIG.label);
-    btn.setAttribute('aria-expanded', 'false');
-    btn.setAttribute('data-state', 'closed');
-    btn.removeAttribute('aria-controls');
-
-    const span = btn.querySelector('span');
-    if (span) {
-      const tpl = document.createElement('template');
-      tpl.innerHTML = `
-        <svg xmlns="http://www.w3.org/2000/svg"
-             width="1.5em" height="1.5em"
-             viewBox="0 0 24 24"
-             fill="none" stroke="currentColor"
-             stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"
-             class="size-4 flex-none"
-             aria-hidden="true">${QUICK_CHAT_ICON}</svg>`;
-      span.replaceChildren(tpl.content.firstElementChild);
-    }
-    return btn;
-  }
-
-  /* ────────────────────────── mount ───────────────────────────── */
-  function findDisabledButton() {
-    return [...document.querySelectorAll(CONFIG.disabledButton)]
-      .find((b) => b.textContent.trim().startsWith(CONFIG.disabledTextHint));
-  }
-
-  function mount() {
-    hideOccluders();
-
-    const source = document.querySelector(CONFIG.sourceButton);
-    const disabled = findDisabledButton();
-    if (!source || !disabled) return;
-
-    disabled.classList.add(HIDDEN_CLASS);
-
-    if (!quickBtn) {
-      quickBtn = buildQuickButton(source);
-      quickBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (isStreaming()) return;
-        if (pickerState) dismissPicker();
-        else openPicker();
-      });
-    }
-    if (!quickBtn.isConnected || !disabled.parentElement.contains(quickBtn)) {
-      disabled.parentElement.insertBefore(quickBtn, disabled.nextSibling);
-    }
-
-    applyStreamingState();
-  }
-
-  /* ───────────────────── global listeners ─────────────────────── */
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && pickerState) closePicker();
-  });
-
-  new MutationObserver(() => {
-    if (pickerState && !pickerState.container.isConnected) {
-      pickerState = null;
-      log('picker container gone — state cleared');
-    }
-  }).observe(document.body, { childList: true, subtree: true });
-
-  /* ─────────────────── SPA re-mount loop ──────────────────────── */
-  let scheduled = false;
-  new MutationObserver(() => {
-    if (scheduled) return;
-    scheduled = true;
-    requestAnimationFrame(() => {
-      scheduled = false;
-      mount();
-      applyStreamingState();
-    });
-  }).observe(document.body, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ['aria-label', 'data-perf-target', 'aria-disabled'],
-  });
-
-  setInterval(() => { mount(); applyStreamingState(); }, 250);
-
-  mount();
+	function mount() {
+		hideOccluders();
+		const source =
+			document.querySelector(
+				CONFIG.sourceButton
+			);
+		const disabled =
+			findDisabledButton();
+		if (!source || !disabled) {
+			return;
+		}
+		disabled.classList.add(
+			HIDDEN_CLASS
+		);
+		if (!quickBtn) {
+			quickBtn =
+				buildQuickButton(
+					source
+				);
+			quickBtn.addEventListener(
+				'click',
+				(e) => {
+					e.stopPropagation();
+					if (isStreaming()) {
+						return;
+					}
+					if (pickerState) {
+						dismissPicker();
+					} else {
+						openPicker();
+					}
+				}
+			);
+		}
+		if (
+			!quickBtn.isConnected ||
+			!disabled.parentElement.contains(
+				quickBtn
+			)
+		) {
+			disabled.parentElement.insertBefore(
+				quickBtn,
+				disabled.nextSibling
+			);
+		}
+		applyStreamingState();
+	}
+	/* ───────────────────── global listeners ─────────────────────── */
+	document.addEventListener(
+		'keydown',
+		(e) => {
+			if (
+				e.key === 'Escape' &&
+				pickerState
+			) {
+				closePicker();
+			}
+		}
+	);
+	new MutationObserver(() => {
+		if (
+			pickerState &&
+			!pickerState.container.isConnected
+		) {
+			pickerState = null;
+			log(
+				'picker container gone — state cleared'
+			);
+		}
+	}).observe(
+		document.body, {
+			childList: true,
+			subtree: true,
+		}
+	);
+	/* ─────────────────── SPA re-mount loop ──────────────────────── */
+	let scheduled = false;
+	new MutationObserver(() => {
+		if (scheduled) {
+			return;
+		}
+		scheduled = true;
+		requestAnimationFrame(() => {
+			scheduled = false;
+			mount();
+			applyStreamingState();
+		});
+	}).observe(
+		document.body, {
+			childList: true,
+			subtree: true,
+			attributes: true,
+			attributeFilter: [
+				'aria-label',
+				'data-perf-target',
+				'aria-disabled',
+			],
+		}
+	);
+	setInterval(() => {
+		mount();
+		applyStreamingState();
+	}, 250);
+	mount();
 })();
