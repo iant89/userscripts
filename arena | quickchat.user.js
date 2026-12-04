@@ -7,7 +7,9 @@
 // @description  Replaces the disabled "Model" button with a Quick Chat button that opens the prompt picker, inline $[Field] form, and prompt manager in place of the chat panel.
 // @match        https://arena.ai/agent/*
 // @run-at       document-idle
-// @grant        none
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_info
 // ==/UserScript==
 (function() {
 	'use strict';
