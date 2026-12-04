@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Arena · Quick Chat
 // @namespace    https://arena.ai/
-// @version      2.4.3
+// @version      2.4.4
 // @updateURL    https://raw.githubusercontent.com/iant89/userscripts/refs/heads/main/arena%20%7C%20quickchat.user.js
 // @downloadURL  https://raw.githubusercontent.com/iant89/userscripts/refs/heads/main/arena%20%7C%20quickchat.user.js
 // @description  Replaces the disabled "Model" button with a Quick Chat button that opens the prompt picker, inline $[Field] form, and prompt manager in place of the chat panel.
