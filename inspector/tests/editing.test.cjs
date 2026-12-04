@@ -107,6 +107,100 @@ test('inserting beside the html element is refused without throwing', async t =>
   assert.equal(await inspector.locator('.dialog').count(), 1);
 });
 
+test('add element dialog switches between fields and raw HTML modes', async t => {
+  const { page, inspector } = await fixture(t);
+  await inspector.locator('.tree-row', { hasText: '#wrap' }).click();
+  await inspector.locator('[data-action="add-element"]').click();
+  // Fields mode is the default.
+  assert.equal(await inspector.locator('[data-f="tag"]').isVisible(), true);
+  assert.equal(await inspector.locator('[data-f="html"]').count(), 1);
+  assert.equal(await inspector.locator('[data-f="html"]').isVisible(), false);
+  assert.equal(await inspector.locator('[data-mode="fields"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(await inspector.locator('[data-mode="raw"]').getAttribute('aria-pressed'), 'false');
+  assert.equal(await inspector.locator('[data-create]').textContent(), 'Insert element');
+  // Switching to raw HTML reveals the textarea and renames the button.
+  await inspector.locator('[data-mode="raw"]').click();
+  assert.equal(await inspector.locator('[data-f="tag"]').isVisible(), false);
+  assert.equal(await inspector.locator('[data-f="html"]').isVisible(), true);
+  assert.equal(await inspector.locator('[data-mode="fields"]').getAttribute('aria-pressed'), 'false');
+  assert.equal(await inspector.locator('[data-mode="raw"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(await inspector.locator('[data-create]').textContent(), 'Insert HTML');
+  // Switching back restores the fields.
+  await inspector.locator('[data-mode="fields"]').click();
+  assert.equal(await inspector.locator('[data-f="tag"]').isVisible(), true);
+  assert.equal(await inspector.locator('[data-f="html"]').isVisible(), false);
+  await inspector.locator('[data-cancel]').click();
+  assert.equal(await inspector.locator('.dialog').count(), 0);
+});
+
+test('raw HTML mode inserts pasted markup as live nodes and skips scripts', async t => {
+  const { page, inspector } = await fixture(t);
+  await inspector.locator('.tree-row', { hasText: '#wrap' }).click();
+  await inspector.locator('[data-action="add-element"]').click();
+  await inspector.locator('[data-mode="raw"]').click();
+  await inspector.locator('[data-f="html"]').fill('<b id="rawbold">bold</b><script>window.pasteExec = true</script><i id="rawitalic">italic</i>');
+  await inspector.locator('[data-create]').click();
+  // The parsed nodes were inserted in order, script tags were skipped.
+  assert.equal(await page.evaluate(() => document.querySelector('#wrap').lastElementChild.id), 'rawitalic');
+  assert.equal(await page.evaluate(() => [...document.querySelector('#wrap').children].map(c => c.id)).then(ids => ids.join(',')), 'needle,rawbold,rawitalic');
+  assert.equal(await page.evaluate(() => window.pasteExec), undefined, 'pasted script tags must not execute');
+  assert.equal(await inspector.locator('#selected-label').textContent(), 'b#rawbold');
+  assert.match(await inspector.locator('#status-text').textContent(), /Inserted 2 node\(s\) from raw HTML \(1 script tag\(s\) skipped\)/);
+});
+
+test('raw HTML mode inserts at the chosen insertion point', async t => {
+  const { page, inspector } = await fixture(t);
+  // First child of the selected element.
+  await search(inspector, 'needle');
+  await inspector.locator('[data-action="add-element"]').click();
+  await inspector.locator('[data-mode="raw"]').click();
+  await inspector.locator('[data-f="html"]').fill('<b id="firstchild">one</b>');
+  await inspector.locator('[data-f="where"]').selectOption('first');
+  await inspector.locator('[data-create]').click();
+  assert.equal(await page.evaluate(() => document.querySelector('#needle').firstElementChild.id), 'firstchild');
+  // Before the selected element.
+  await search(inspector, 'needle');
+  await inspector.locator('[data-action="add-element"]').click();
+  await inspector.locator('[data-mode="raw"]').click();
+  await inspector.locator('[data-f="html"]').fill('<i id="beforeel">x</i>');
+  await inspector.locator('[data-f="where"]').selectOption('before');
+  await inspector.locator('[data-create]').click();
+  assert.equal(await page.evaluate(() => document.querySelector('#needle').previousElementSibling.id), 'beforeel');
+  // After the selected element.
+  await search(inspector, 'needle');
+  await inspector.locator('[data-action="add-element"]').click();
+  await inspector.locator('[data-mode="raw"]').click();
+  await inspector.locator('[data-f="html"]').fill('<span id="afterel">y</span>');
+  await inspector.locator('[data-f="where"]').selectOption('after');
+  await inspector.locator('[data-create]').click();
+  assert.equal(await page.evaluate(() => document.querySelector('#needle').nextElementSibling.id), 'afterel');
+});
+
+test('raw HTML mode reports empty or script-only input without inserting', async t => {
+  const { page, inspector } = await fixture(t);
+  const messages = [];
+  page.on('dialog', dialog => messages.push(dialog.message()));
+  await inspector.locator('.tree-row', { hasText: '#wrap' }).click();
+  await inspector.locator('[data-action="add-element"]').click();
+  await inspector.locator('[data-mode="raw"]').click();
+  // Empty input keeps the dialog open with a prompt.
+  await inspector.locator('[data-create]').click();
+  assert.match(messages[0], /Enter some HTML first/);
+  assert.equal(await inspector.locator('.dialog').count(), 1);
+  // Whitespace-only input is treated as empty too.
+  await inspector.locator('[data-f="html"]').fill('   \n  ');
+  await inspector.locator('[data-create]').click();
+  assert.match(messages[1], /Enter some HTML first/);
+  assert.equal(await inspector.locator('.dialog').count(), 1);
+  // Script-only input is refused too.
+  await inspector.locator('[data-f="html"]').fill('<script>window.nope = 1</script>');
+  await inspector.locator('[data-create]').click();
+  assert.match(messages[2], /no nodes to insert/);
+  assert.equal(await inspector.locator('.dialog').count(), 1);
+  assert.equal(await page.evaluate(() => window.nope), undefined);
+  await inspector.locator('[data-cancel]').click();
+});
+
 test('Find in source runs on Enter and steps through matches', async t => {
   const { page, inspector } = await fixture(t);
   await inspector.locator('[data-tab="source"]').click();
