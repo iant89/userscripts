@@ -1,19 +1,18 @@
 // ==UserScript==
 // @name         Arena · Quick Chat
 // @namespace    https://arena.ai/
-// @version      2.4.2
+// @version      2.4.3
 // @updateURL    https://raw.githubusercontent.com/iant89/userscripts/refs/heads/main/arena%20%7C%20quickchat.user.js
 // @downloadURL  https://raw.githubusercontent.com/iant89/userscripts/refs/heads/main/arena%20%7C%20quickchat.user.js
 // @description  Replaces the disabled "Model" button with a Quick Chat button that opens the prompt picker, inline $[Field] form, and prompt manager in place of the chat panel.
 // @match        https://arena.ai/agent/*
 // @run-at       document-idle
-// @grant        GM_getValue
-// @grant        GM_setValue
-// @grant        GM_info
+// @grant        none
 // ==/UserScript==
 (function() {
 	'use strict';
 
+  
 function showUpdateBanner(oldVer, newVer) {
     const inject = () => {
       const host = document.createElement('div');
@@ -82,8 +81,8 @@ function showUpdateBanner(oldVer, newVer) {
   }
 
   GM_setValue('last_version', currentVersion);
-})();
-/*
+//})();
+
 	['gesturestart', 'gesturechange', 'gestureend'].forEach(type => {
 		document.addEventListener(type, e => e.preventDefault(), { passive: false });
 	});
@@ -98,7 +97,7 @@ style.textContent = `
   }
 `;
 document.head.appendChild(style);
-
+/*
 	
 	function resetViewportZoom() {
 		if (window.visualViewport && window.visualViewport.scale <= 1) {
@@ -508,14 +507,25 @@ document.head.appendChild(style);
 			const raw = localStorage.getItem(PROMPTS_STORAGE_KEY);
 			if (!raw) return cloneDefaultPrompts();
 			const parsed = JSON.parse(raw);
+      if (!parsed) return cloneDefaultPrompts();
 			if (!Array.isArray(parsed)) return cloneDefaultPrompts();
 			const hydrated = parsed.map(hydratePromptEntry).filter(Boolean);
 			return hydrated.length > 0 || parsed.length === 0
 				? hydrated
 				: cloneDefaultPrompts();
 		} catch (err) {
-			log('failed to load stored prompts, falling back to defaults:', err);
-			return cloneDefaultPrompts();
+      if (err instanceof DOMException && err.name === "SecurityError") {
+    log("SecurityError - Running inside Playground?");
+        return cloneDefaultPrompts();
+      }
+			//log('failed to load stored prompts, falling back to defaults:', err);
+			//return cloneDefaultPrompts();
+      console.error(err.name); 
+      console.error(err.message)
+  
+  const match = err.stack?.match(/:(\d+):\d+/);
+  const lineNumber = match ? Number(match[1]) : null;
+  log("Line number:", lineNumber); // 3
 		}
 	}
 
