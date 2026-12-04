@@ -1,7 +1,9 @@
 // ==UserScript==
 // @name         Arena · Quick Chat
 // @namespace    https://arena.ai/
-// @version      2.4.0
+// @version      2.4.1
+// @updateURL    https://raw.githubusercontent.com/iant89/userscripts/refs/heads/main/arena%20%7C%20quickchat.user.js
+// @downloadURL  https://raw.githubusercontent.com/iant89/userscripts/refs/heads/main/arena%20%7C%20quickchat.user.js
 // @description  Replaces the disabled "Model" button with a Quick Chat button that opens the prompt picker, inline $[Field] form, and prompt manager in place of the chat panel.
 // @match        https://arena.ai/agent/*
 // @run-at       document-idle
@@ -10,11 +12,92 @@
 (function() {
 	'use strict';
 
+function showUpdateBanner(oldVer, newVer) {
+    const inject = () => {
+      const host = document.createElement('div');
+      // Reset host styles and keep it pinned above page layers
+      host.style.cssText = 'all: initial; position: fixed; top: 0; left: 0; width: 100%; z-index: 2147483647;';
+
+      const shadow = host.attachShadow({ mode: 'closed' });
+
+      const style = document.createElement('style');
+      style.textContent = `
+        .banner {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          width: 100%;
+          box-sizing: border-box;
+          background-color: #1e293b;
+          color: #f8fafc;
+          padding: 10px 16px;
+          font-family: system-ui, -apple-system, sans-serif;
+          font-size: 14px;
+          line-height: 1.4;
+          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+        }
+        button {
+          all: unset;
+          color: #94a3b8;
+          font-size: 16px;
+          cursor: pointer;
+          padding: 0 4px;
+          line-height: 1;
+        }
+        button:hover {
+          color: #f8fafc;
+        }
+      `;
+
+      const banner = document.createElement('div');
+      banner.className = 'banner';
+
+      const message = document.createElement('span');
+      message.textContent = `${GM_info.script.name} updated from v${oldVer} to v${newVer}.`;
+
+      const closeBtn = document.createElement('button');
+      closeBtn.textContent = '✕';
+      closeBtn.setAttribute('aria-label', 'Close update notification');
+      closeBtn.onclick = () => host.remove();
+
+      banner.append(message, closeBtn);
+      shadow.append(style, banner);
+      document.documentElement.appendChild(host);
+    };
+
+    if (document.documentElement) {
+      inject();
+    } else {
+      window.addEventListener('DOMContentLoaded', inject, { once: true });
+    }
+  }
+
+  const currentVersion = GM_info.script.version;
+  const lastVersion = GM_getValue('last_version', null);
+
+  if (lastVersion && lastVersion !== currentVersion) {
+    showUpdateBanner(lastVersion, currentVersion);
+  }
+
+  GM_setValue('last_version', currentVersion);
+})();
+/*
 	['gesturestart', 'gesturechange', 'gestureend'].forEach(type => {
 		document.addEventListener(type, e => e.preventDefault(), { passive: false });
 	});
+	
+	
+const style = document.createElement('style');
+style.textContent = `
+  input,
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+`;
+document.head.appendChild(style);
 
-	/* ─────────────────── mobile viewport auto-zoom-out ──────────── */
+	
 	function resetViewportZoom() {
 		if (window.visualViewport && window.visualViewport.scale <= 1) {
 			return;
@@ -44,6 +127,33 @@
 			}
 		}, 50);
 	});
+*/
+	
+	
+	document.addEventListener('focusout', (e) => {
+  // 1. Only run when leaving a form field
+  if (!e.target.matches('input, textarea, select')) return;
+
+  // 2. Skip if focus is moving directly to another form field
+  if (e.relatedTarget && e.relatedTarget.matches('input, textarea, select')) return;
+
+  // 3. Only reset if the page is actually zoomed in
+  if (!window.visualViewport || window.visualViewport.scale <= 1) return;
+
+  const viewport = document.querySelector('meta[name="viewport"]');
+  if (!viewport) return;
+
+  const originalContent = viewport.getAttribute('content') || 'width=device-width, initial-scale=1';
+  const cleanContent = originalContent.replace(/,?\s*maximum-scale=[^,]+/gi, '');
+
+  // Temporarily enforce maximum-scale=1 to trigger Safari's zoom reset
+  viewport.setAttribute('content', `${cleanContent}, maximum-scale=1`);
+
+  // Restore original viewport settings on the next frame
+  requestAnimationFrame(() => {
+    viewport.setAttribute('content', originalContent);
+  });
+});
 
 	const log = (...a) => console.log('[QuickChat]', ...a);
 
